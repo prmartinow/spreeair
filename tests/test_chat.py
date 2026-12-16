@@ -200,7 +200,8 @@ def test_chat_round_trip_with_public_lookup(monkeypatch, airline):
             partner.lage.assert_awaited_once()
             partner.bestaetigen.assert_not_awaited()
 
-def test_chat_resumes_paused_name_search_before_selecting_a_passenger(monkeypatch, airline):
+@pytest.mark.parametrize("language", ["en", "de"])
+def test_chat_resumes_paused_name_search_before_selecting_a_passenger(monkeypatch, airline, language):
     import httpx
     from starlette.testclient import TestClient
     from spreeair import partner as api
@@ -266,7 +267,7 @@ def test_chat_resumes_paused_name_search_before_selecting_a_passenger(monkeypatc
     monkeypatch.setenv("SPREEAIR_CODE_SHA256", hashlib.sha256(code.encode()).hexdigest())
     with TestClient(make_app(bridge, factory), base_url=origin, follow_redirects=False) as http:
         assert http.post("/live/login", headers=headers, data={"code": code}).status_code == 303
-        with http.websocket_connect("wss://hotline.example/live/api/chat", headers=headers) as ws:
+        with http.websocket_connect("wss://hotline.example/live/api/chat/" + language, headers=headers) as ws:
             assert ws.receive_json()["type"] == "ready"
             for at, text, expected in [
                 (100, "Müller, Kim", "suche_pausiert"), (111, "Bitte erneut prüfen", "suche_pausiert"),
@@ -278,9 +279,9 @@ def test_chat_resumes_paused_name_search_before_selecting_a_passenger(monkeypatc
                     event = ws.receive_json()
                     if event["type"] == "tool":
                         assert "outcome" not in event and "P-" not in str(event)
-                    if event.get("role") == "assistant":
+                    if event.get("role") == "assistant" and event.get("id"):
                         break
-                assert event.get("role") == "assistant"
+                assert event.get("id")
                 assert replies[-1]["status"] == expected
                 if expected != "ok":
                     assert set(replies[-1]) == {"status", "hinweis"}
@@ -506,3 +507,47 @@ def test_pending_booking(monkeypatch, airline, case, language, mode):
             # Let the bridge drain before TestClient cancels the application task.
             ws.close()
             assert finished.wait(3)
+
+
+@pytest.mark.parametrize("language", ["en", "de"])
+@pytest.mark.parametrize("chat", [True, False])
+def test_lookup_prompts_follow_the_result_and_channel(monkeypatch, airline, language, chat):
+    partner, _ = airline
+    monkeypatch.setenv("DEEPSLATE_HOSTED_VOICE_ID", "fixture")
+    monkeypatch.setattr(DeepslateSession, "send_text", AsyncMock())
+    monkeypatch.setattr(DeepslateSession, "send_direct_speech", AsyncMock())
+
+    async def run():
+        session, agent = hotline.create_session(text_only=chat, language=language)
+        try:
+            await session.start(agent=agent, record=False)
+            if chat:
+                await agent.send_text("Müller, José", "")
+                assert "buchstabieren lassen" not in agent.instructions
+            for status, hint in [
+                ("fehler", "Dienst derzeit nicht verfügbar."),
+                ("suche_pausiert", "12 Sekunden warten."),
+                ("geburtsjahr_noetig", "Bitte das Geburtsjahr erfragen."),
+                ("name_pruefen", "Keine Übereinstimmung."),
+            ]:
+                partner.suche.return_value = {"status": status, "hinweis": hint}
+                result = json.loads(await agent.suche("Jose", "Mueller"))
+                partner.suche.assert_awaited_with(*(("Müller", "José") if chat else ("Jose", "Mueller")))
+                assert set(result) == {"status", "hinweis"}
+                if status != "name_pruefen":
+                    assert result["hinweis"] == hint
+                else:
+                    typed = "eintippen" if language == "de" else "retype"
+                    spell = "buchstabieren" if language == "de" else "spell"
+                    assert (typed in result["hinweis"]) == chat
+                    assert (spell in result["hinweis"]) != chat
+            partner.verifiziere.return_value = {"status": "wohnort_noetig", "hinweis": "Nur Wohnort erfragen."}
+            assert json.loads(await agent.verifiziere(1987)) == partner.verifiziere.return_value
+            partner.passagier.assert_not_awaited()
+            partner.bestaetigen.assert_not_awaited()
+        finally:
+            agent.disconnect()
+            await session.aclose()
+            await agent.aclose()
+
+    asyncio.run(run())
