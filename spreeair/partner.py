@@ -112,6 +112,7 @@ class _Proposal:
     passenger_state: tuple
     rules: dict
     flight: dict | None
+    destination: str
 
 
 class BookingCoordinator:
@@ -558,7 +559,7 @@ class Partner:
             person.get("sonderstatus"), person.get("anschlussInfo"), person.get("vielflieger"),
             bool(conditions and conditions.connection_affected(person, self._day(None))), alternatives,
         )
-        return _Proposal(action, body, question, state, rules, flight)
+        return _Proposal(action, body, question, state, rules, flight, dest)
 
     @_tool
     async def vorbereiten(
@@ -616,6 +617,7 @@ class Partner:
         held = self._bookings.hold.setdefault(pid, set())
         held.add(action)
         data = {}
+        pending = False
         try:
             response = await self._client.post(action, json=proposal.body)
             if 400 <= response.status_code < 500 and response.status_code != 408:
@@ -630,7 +632,9 @@ class Partner:
                     "Andere Option oder Rückruf anbieten, neu bestätigen lassen. Nicht wiederholen.",
                     "fehler", aktion=action, http_status=response.status_code,
                 )
-            if response.status_code == 200 or (not proposal.flight and response.status_code == 201):
+            if response.status_code == 202:
+                pending = _json(response).get("status") == "PENDING"
+            elif response.status_code == 200 or (not proposal.flight and response.status_code == 201):
                 data = _json(response)
         except httpx.HTTPError:
             pass
@@ -640,6 +644,21 @@ class Partner:
             current = await self._current()
         except (httpx.HTTPError, _Stop, KeyError, ValueError, TypeError):
             current = {}
+        if pending:
+            # The Desk may finalize the operation later. Do not equate PENDING
+            # or a changed passenger record with an OK reply to this request.
+            seen = ""
+            if (proposal.flight and current.get("status") == "UMGEBUCHT"
+                    and current.get("aktuellerFlug") in (
+                        proposal.flight["flugNr"], proposal.flight["id"],
+                    )):
+                seen = f" Im Reiseplan steht bereits Flug {proposal.flight['flugNr']}."
+            return _reply(
+                "SpreeAir hat die Anfrage zur Bearbeitung angenommen." + seen +
+                " Die endgültige Bestätigung fehlt. Nicht als gebucht melden oder erneut senden. "
+                "Klärung durch Mitarbeiter anbieten.",
+                "unklar", aktion=action, in_bearbeitung=True,
+            )
         receipt = self._receipt(proposal, data, current)
         if not receipt:
             return _reply(
@@ -685,8 +704,15 @@ class Partner:
             keys = ("gutscheinId", "hotel")
         elif action == "bahn-gutschein":
             keys = ("gutscheinId",)
-            if data.get("ziel") and data["ziel"] != current.get("ziel"):
-                return {}
+            # Partner replies may use either the city name or its IATA code.
+            # Bind both to the destination checked immediately before dispatch.
+            if "ziel" in data:
+                code = proposal.destination
+                reported = data["ziel"]
+                if not isinstance(reported, str) or reported.strip().casefold() not in {
+                    code.casefold(), DESTINATIONS.get(code, code).casefold(),
+                }:
+                    return {}
         else:
             keys = ("rueckrufId",)
         if all(isinstance(data.get(key), str) and data[key].strip() for key in keys):

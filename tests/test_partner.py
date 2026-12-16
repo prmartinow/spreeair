@@ -580,3 +580,38 @@ class TestPartner(IsolatedAsyncioTestCase):
         new = await self.offer("bahn-gutschein")
         assert (await self.api.bestaetigen(new, True))["status"] == "erfolg"
         assert len(self.posts) == 1
+
+    async def test_pending_acceptance_never_becomes_a_receipt_from_readback_alone(self):
+        for changed in (True, False):
+            self.person.update(status="GESTRANDET", aktuellerFlug=None)
+            self.api = self.make_api(allow_writes=True)
+            self.post_code = 202
+            self.update_passenger = changed
+            self.responses["umbuchung"] = {"status": "PENDING", "vorgangId": "V-9"}
+            await self.verify()
+            result = await self.api.bestaetigen(await self.offer(), True)
+            assert result["status"] == "unklar" and result["in_bearbeitung"]
+            assert "beleg" not in result and "V-9" not in str(result)
+            assert ("SPR 23" in result["hinweis"]) == changed
+            assert (await self.api.vorbereiten("umbuchung", "F-23"))["status"] == "fehler"
+            assert (await self.api.passagier())["offen"] == ["umbuchung"]
+        assert len(self.posts) == 2
+
+    async def test_voucher_accepts_city_or_code_only_for_the_confirmed_destination(self):
+        for reported, valid in (("Frankfurt", True), ("FRA", True), ("Frankfurt ", True),
+                                ("München", False), ("Frankfurt (Oder)", False), (None, False)):
+            with self.subTest(reported=reported):
+                self.person.update(ziel="FRA", status="GESTRANDET")
+                self.flight.update(ziel="FRA", stat="CNL")
+                self.responses["bahn-gutschein"]["ziel"] = reported
+                self.api = self.make_api(allow_writes=True)
+                await self.verify()
+                token = await self.offer("bahn-gutschein")
+                result = await self.api.bestaetigen(token, True)
+                assert result["status"] == ("erfolg" if valid else "unklar")
+                if valid:
+                    assert result["beleg"] == {"gutscheinId": "B-2"}
+                else:
+                    assert "beleg" not in result
+                assert (await self.api.vorbereiten("bahn-gutschein"))["status"] == "fehler"
+        assert len(self.posts) == 6
