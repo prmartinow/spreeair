@@ -1,0 +1,17 @@
+.venv/
+.bin/
+.speech/
+.models/
+.cache/
+.cache-*/
+.browser/
+.runtime/
+.env*
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.pyc
+*.log
+*.sqlite*
+*.wav
+.DS_Store
