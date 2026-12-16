@@ -8,14 +8,14 @@ The first line under the waveform during a call shows whether changes are enable
 
 The browser streams 20 ms frames of signed 16-bit mono audio at 16 kHz over a same-origin WebSocket. A [LiveKit Agents](https://docs.livekit.io/agents/) session connects custom audio endpoints to [Deepslate Opal](https://docs.deepslate.eu/livekit). Opal controls turn detection. The server paces 24 kHz audio and the browser clears queued audio when interrupted. No separate media server is required.
 
-The agent uses the team's partner API. It can read the strike rules, announcements, passenger record and available flights. Verification requires a matching first name, surname and year of birth. Ambiguity can require a city. The tools omit private identity fields from the response to the model.
+The agent uses the team's partner API. It can read the strike rules, announcements, passenger record and available flights. Verification requires a matching first name, surname and year of birth. When names and birth years coincide, ask for the caller's city. If several still match, ask for the original flight number. Keep the previous answers in the next verification request. If the match is still ambiguous, withhold travel details and changes and direct the caller to staff. The tools never return a list of candidates or suggest the answers.
 
 1. Prepare one rebooking, hotel, domestic train voucher, lounge pass or callback. A pending proposal holds the request and a snapshot of its conditions.
 2. Ask the caller. The backend checks for an uninterrupted question about that service, a new completed turn and a short affirmative final transcript. A question, silence or conditional answer does not qualify. If unclear, repeat the question and ask for “Ja, bitte” or “Yes, please”.
 3. Recheck the passenger, rules and availability before submitting. The proposal can be used once. Changes to the offer require new consent.
 4. Check the passenger record for a rebooking. Other services require a matching receipt. Missing evidence leaves the result unresolved. Do not retry an uncertain request. Check the Desk and arrange help.
 
-The transcript checks complement the model's interpretation. They cannot guarantee accurate speech recognition. Duplicate suppression is per call. After a disconnect, check the airline record before making another request.
+The transcript checks complement the model's interpretation. They cannot guarantee accurate speech recognition. Each call owns its audio, transcript, identity checks and one-use consent. The single worker serializes final checks, submission and readback for the same passenger ID or replacement flight. It tracks completed and uncertain actions across calls in memory. Restarting clears this protection. Always reconcile uncertain outcomes in the airline system before further action. Other clients changing records directly are outside the worker's control.
 
 ## Strike updates
 
@@ -55,9 +55,10 @@ Supply the following settings at runtime through a secret manager or deployment 
 | `SPREEAIR_KEY` | Airline team credential |
 | `DEEPSLATE_VENDOR_ID`, `DEEPSLATE_ORGANIZATION_ID`, `DEEPSLATE_API_KEY` | Deepslate credentials for the enabled organization |
 | `DEEPSLATE_MODEL`, `DEEPSLATE_HOSTED_VOICE_ID` | `opal-v3.0-preview` and the selected hosted voice |
+| `SPREEAIR_MAX_CALLS` | Simultaneous calls per worker, 1–5. Defaults to 5. Voice provider and airline limits also apply. |
 | `SPREEAIR_ALLOW_WRITES` | Defaults to read-only. Only `confirmed` enables consent-gated changes to competition data. |
 
-One call at a time. Login sessions expire after four hours or a restart. Preview calls consume credits and the provider retains conversations. Do not log transcripts, provider URLs containing credentials or raw tool payloads.
+Use one replica with one worker. Everyone signs in with the same team code, which gives each browser a separate session with the configured write access. At capacity, new callers get a busy message. A login can start three calls per rolling minute, with a shared limit of three times the configured capacity. Login sessions expire after four hours or a restart. Preview calls consume credits and the provider retains conversations. Do not log transcripts, provider URLs containing credentials or raw tool payloads.
 
 ## Before the jury
 
