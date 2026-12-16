@@ -676,8 +676,15 @@ class Partner:
         else:
             if not reason.strip() or len(summary.strip()) < 20:
                 raise _Stop("Für den Rückruf Grund und Zusammenfassung mit mindestens 20 Zeichen angeben.")
-            body.update(grund=reason.strip(), zusammenfassung=summary.strip())
-            question = f"Soll ich einen Rückruf durch SpreeAir zum Thema „{body['grund']}“ anfordern?"
+            if re.search(r"@|(?:\d[ ()+-]*){8,}|(?:^|\n)\s*(?:user|assistant|caller|gast|agent):",
+                         reason + "\n" + summary, re.IGNORECASE):
+                raise _Stop("Nur den Sachverhalt zusammenfassen. Keine Kontaktdaten oder Dialoge.")
+            summary = " ".join(summary.split())
+            warning = "Buchungsstand vor erneutem Versuch prüfen."
+            if self._bookings.hold.get(person["id"], set()) & TRAVEL and warning not in summary:
+                summary += " " + warning
+            body.update(grund=" ".join(reason.split()), zusammenfassung=summary)
+            question = "Soll ich für Sie einen Rückruf durch SpreeAir anfordern?"
         state = (
             person["status"], person.get("aktuellerFlug"),
             person.get("sonderstatus"), person.get("anschlussInfo"), person.get("vielflieger"),
@@ -716,6 +723,8 @@ class Partner:
         questions = {"frage": proposal.question}
         if aktion in TRAVEL:
             questions["frage_en"] = self._english_question(proposal)
+        elif aktion == "rueckruf":
+            questions["frage_en"] = "Shall I request a callback from SpreeAir for you?"
         return _reply(
             "Nur die eine passende Frage wortgetreu stellen und auf Zustimmung warten. Noch nichts ausgeführt.",
             "bestaetigung_noetig", aktion=aktion, vorschlag_id=token, **questions,
@@ -775,6 +784,10 @@ class Partner:
                 # not establish that the choice is unavailable to other callers.
                 if response.status_code == 409:
                     self._bookings.rejected.add((pid, action, proposal.body.get("flugId", "")))
+                if action == "rueckruf":
+                    delay = self._backoff(response) if response.status_code == 429 else ""
+                    return _reply("Rückruf abgelehnt. Keine Zusage, nicht erneut senden. " + delay,
+                                  "fehler", aktion=action, http_status=response.status_code)
                 return _reply(
                     self._backoff(response) if response.status_code == 429 else
                     "SpreeAir hat die Anfrage abgelehnt. Buchungsstand prüfen. "
@@ -796,7 +809,7 @@ class Partner:
 
         if pending:
             receipt = await self._resolve_pending(proposal, data)
-            if not receipt:
+            if not receipt and action != "rueckruf":
                 return _reply(
                     "SpreeAir hat die Anfrage angenommen. Die Bestätigung steht noch aus. "
                     "Klärung durch Mitarbeiter per Rückruf anbieten. Nicht erneut bestätigen "
@@ -811,6 +824,9 @@ class Partner:
                 current = {}
             receipt = self._receipt(proposal, data, current)
         if not receipt:
+            if action == "rueckruf":
+                return _reply("Rückruf nicht bestätigt. Keine Zusage, nicht erneut senden.",
+                              "unklar", aktion=action, in_bearbeitung=pending)
             return _reply(
                 "Ergebnis ungeklärt. Keinen Erfolg zusagen und nicht erneut absenden. "
                 "Buchungsstand durch Mitarbeiter prüfen lassen. Rückruf anbieten.",
@@ -819,6 +835,8 @@ class Partner:
         held.remove(action)
         self._bookings.done.setdefault(pid, set()).add(action)
         hint = "Vorgang bestätigt. Nur die Belegdaten nennen."
+        if action == "rueckruf":
+            hint = "Rückruf angefordert. Keine Uhrzeit oder sofortige Verbindung versprechen."
         if action == "bahn-gutschein":
             hint += " " + RAIL_FINAL
         return _reply(hint, "erfolg", aktion=action, beleg=receipt)

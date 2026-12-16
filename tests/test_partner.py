@@ -210,7 +210,10 @@ class TestPartner(IsolatedAsyncioTestCase):
         args = {"grund": "Klärung", "zusammenfassung": "Umbuchung auf SPR 23 nicht bestätigt."}
         result = await self.api.bestaetigen(await self.offer("rueckruf", **args), True)
         assert result["beleg"] == {"rueckrufId": "R-2"}
-        assert self.posts[-1] == ("rueckruf", {"passagierId": "P-1", **args})
+        assert self.posts[-1] == ("rueckruf", {
+            "passagierId": "P-1", "grund": args["grund"],
+            "zusammenfassung": args["zusammenfassung"] + " Buchungsstand vor erneutem Versuch prüfen.",
+        })
         assert (await self.api.vorbereiten("rueckruf", **args))["status"] == "fehler"
 
     async def test_unknown_rules_block_travel_but_not_callback(self):

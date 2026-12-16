@@ -10,7 +10,6 @@ _ACTIONS = {
         r"|\b(?:shall i|should i|may i|would you like me to) (?:arrange|issue|request|book|grant)"
         r"\b[^?.!]*\blounge (?:access|pass)\b[^?.!]*\?"
     ),
-    "rueckruf": r"rückruf|zurückruf|call.?back|call .*back",
 }
 
 
@@ -34,8 +33,8 @@ _RETRY_LEADS = (
 
 
 def asks_about(action: str, speech: str, question: str, question_en: str = "") -> bool:
-    """Only the complete prepared travel question can open a confirmation turn."""
-    if action in ("umbuchung", "bahn-gutschein"):
+    """Only the complete prepared travel or callback question can open a confirmation turn."""
+    if action in ("umbuchung", "bahn-gutschein", "rueckruf"):
         if speech.count("?") != 1 or not speech.rstrip().endswith("?"):
             return False
         spoken = _readback(speech)
@@ -62,8 +61,14 @@ _CONFIRM = re.compile(
 )
 
 
-def clear_consent(transcript: str) -> bool:
+def clear_consent(transcript: str, action: str = "") -> bool:
     if any(mark in transcript for mark in ("?", "…", "...")):
         return False
     words = " ".join(re.findall(r"\w+", transcript.casefold()))
+    if action == "rueckruf":
+        if re.search(r"\b(?:rebook|book|booking|umbuchung|buchen)\b", words):
+            return False
+        if words in {"please call me back", "yes please call me back", "ja bitte zurückrufen",
+                     "bitte rufen sie mich zurück", "ja bitte rufen sie mich zurück"}:
+            return True
     return bool(_CONFIRM.fullmatch(words)) and words not in {"bitte", "please"}

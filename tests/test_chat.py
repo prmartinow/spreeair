@@ -551,3 +551,78 @@ def test_lookup_prompts_follow_the_result_and_channel(monkeypatch, airline, lang
             await agent.aclose()
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("language", ["en", "de"])
+@pytest.mark.parametrize("case", ["angry", "direct", "refused", "pending", "failed", "unrelated", "rebook"])
+def test_callback_requires_its_own_question_and_receipt(monkeypatch, airline, language, case):
+    import httpx
+    from spreeair.partner import BookingCoordinator, Partner
+
+    de = language == "de"
+    person = dict(id="P-1", vorname="Kim", nachname="Müller", geburtsjahr=1971,
+                  wohnort="Berlin", ziel="MUC", status="GESTRANDET")
+    posts = []
+    coordinator = BookingCoordinator()
+    if case == "pending":
+        coordinator.hold["P-1"] = {"umbuchung"}
+
+    def transport(request):
+        if request.method == "POST":
+            assert request.url.path.endswith("/rueckruf")
+            posts.append(json.loads(request.content))
+            receipt = {} if case == "failed" else {"rueckrufId": "C-8"}
+            return httpx.Response(200, json={"status": "ANGELEGT", **receipt})
+        return httpx.Response(200, json={"treffer": [person]} if request.url.path.endswith("/passagiere")
+                              else person)
+
+    airline[1].side_effect = lambda *a, **kw: Partner(*a, **kw, transport=httpx.MockTransport(transport))
+    monkeypatch.setattr(DeepslateSession, "send_text", AsyncMock())
+
+    async def run():
+        session, agent = hotline.create_session(text_only=True, allow_writes=True,
+                                                coordinator=coordinator, language=language)
+        messages = asyncio.Queue()
+        session.on("conversation_item_added", lambda e: messages.put_nowait(e.item)
+                   if e.item.type == "message" and e.item.role == "assistant" else None)
+        try:
+            await session.start(agent=agent, record=False)
+            await agent.suche("Müller", "Kim")
+            await agent.verifiziere(1971)
+            request = "Ich möchte einen Menschen sprechen." if de else "I want a person."
+            await agent.send_text(request, "")
+            summary = ("München vor 20 Uhr. Bahn abgelehnt. Umbuchung prüfen." if de else
+                       "Munich before 20:00. Train declined. Check rebooking.")
+            result = json.loads(await agent.vorbereiten("rueckruf", grund="Service",
+                                                        zusammenfassung=summary))
+            assert not posts
+            question = result["frage" if de else "frage_en"]
+            if case == "unrelated":
+                question = "Rückruf erwähnt. Noch Fragen?" if de else "I mentioned a callback. Any questions?"
+            rt = agent.realtime_llm_session
+            await rt.on_response_begin(1)
+            await rt.on_text_fragment(question, 1)
+            await rt.on_response_end(1)
+            item = await asyncio.wait_for(messages.get(), 3)
+            answer = {
+                "angry": "Das ist lächerlich!" if de else "This is ridiculous!",
+                "refused": "Nein" if de else "No",
+                "rebook": "Buchen Sie mich um" if de else "Rebook me",
+            }.get(case, "Ja, bitte." if de else "Yes, please.")
+            await agent.send_text(answer, item.id)
+            result = json.loads(await agent.bestaetigen(case != "refused"))
+            if case in {"angry", "refused", "unrelated", "rebook"}:
+                assert not posts and result["status"] in {"abgebrochen", "fehler"}
+                return
+            assert result["status"] == ("unklar" if case == "failed" else "erfolg")
+            assert "C-8" not in str(result) and "Rückruf anbieten" not in result["hinweis"]
+            assert json.loads(await agent.bestaetigen(True))["status"] == "fehler"
+            if case == "pending":
+                summary += " Buchungsstand vor erneutem Versuch prüfen."
+            assert posts == [{"passagierId": "P-1", "grund": "Service", "zusammenfassung": summary}]
+        finally:
+            agent.disconnect()
+            await session.aclose()
+            await agent.aclose()
+
+    asyncio.run(run())

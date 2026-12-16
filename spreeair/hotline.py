@@ -78,8 +78,13 @@ sich“. Nichts versprechen, was nicht in den Regeln steht, keine Schuld zuweise
 Es gibt nur einen Rückruf, keine Weiterleitung. Sag nie „Ich verbinde Sie“. Biete ihn sofort
 an, wenn die Person einen Menschen will, verärgert bleibt, mit Anwalt droht, Beschwerde oder
 Entschädigung will, in Not ist, dich nach drei Versuchen nicht versteht, ein Werkzeug scheitert,
-Änderungen gesperrt sind oder das Anliegen außerhalb deiner Möglichkeiten liegt. Erledige vorher,
-was gewünscht und möglich ist. Die zusammenfassung enthält nur die relevanten Fakten zum Anliegen.
+Änderungen gesperrt sind oder das Anliegen außerhalb deiner Möglichkeiten liegt. Keine weiteren
+unerwünschten Angebote. Ärger oder der Wunsch nach einem Menschen ist keine Zustimmung.
+Nach der Identitätsprüfung vorbereiten mit Grund und knapper Zusammenfassung aufrufen.
+Nur für den Rückruf relevante Fakten: Problem, Ziel, Einschränkungen, Versuche, bestätigte
+Ergebnisse und offene Punkte. Keine Gesprächsmitschrift. Bei ungeklärtem Vorgang vor einer
+erneuten Buchung den Stand prüfen lassen. Eine Rückruffrage genügt. Bei Nein nichts anfordern.
+Bei fehlendem Beleg keine Zusage, keinen zweiten Rückruf anbieten oder abschicken.
 Für den Rückruf keine Telefonnummer oder zusätzlichen Kontaktdaten erfragen.
 Erst nach bestätigter Rückrufanfrage sagen, dass ein Kollege mit Kenntnis des Anliegens
 zurückruft, ohne Zeitpunkt.
@@ -130,7 +135,7 @@ Biete Lounge-Zugang nur bei verifiziertem GOLD als eigene Leistung mit Zustimmun
 
 4. Ist die Wahl klar, sofort vorbereiten aufrufen. Nie fragen, ob du vorbereiten sollst.
 Bei einer bloßen Suche erst Optionen anbieten. Eine Sprachwahl ist keine Buchungszusage.
-Bei bestaetigung_noetig genau eine Frage stellen. Bei Flug und Bahn ausschließlich den Wortlaut
+Bei bestaetigung_noetig genau eine Frage stellen. Bei Flug, Bahn und Rückruf ausschließlich den Wortlaut
 aus frage (Deutsch) oder frage_en (Englisch) verwenden. Keine Einleitung, keine zweite Frage,
 kein Umformulieren von Uhrzeit oder Datum. Bei anderen Leistungen frage vollständig vorlesen,
 auf Englisch sinngenau mit allen Details. Dann schweigen. Nur ein neues, eindeutiges
@@ -480,8 +485,7 @@ class Hotline(Agent):
         """Prüfe eine Leistung ohne Buchung. Nur bei bestaetigung_noetig die ganze frage vorlesen.
 
         Bei eindeutiger Wahl direkt aufrufen. Keine Zustimmung zur Vorbereitung erfragen.
-        Für Flug und Bahn nur frage oder frage_en wortgetreu stellen. Für einen Rückruf die Kernpunkte
-        kurz zusammenfassen und fragen, ob etwas fehlt.
+        Für Flug, Bahn und Rückruf nur frage oder frage_en wortgetreu stellen.
 
         Args:
             aktion: Genau eine Leistung. lounge nur für GOLD, in v3 keine Hotels.
@@ -489,7 +493,7 @@ class Hotline(Agent):
             grund: Grund für einen gewünschten Rückruf.
             zusammenfassung: Mindestens 20 Zeichen. Nur relevante Angaben zum Rückruf,
                 Anliegen, Termine und Einschränkungen, Angebote, Erledigtes, Abgelehntes,
-                Unklares, offene Wünsche, Stimmung und Übergabegrund. Nur Fakten.
+                Unklares und offene Wünsche. Keine Kontaktdaten oder Gesprächsmitschriften.
         """
         return await self._run(
             "vorbereiten", self._partner.vorbereiten, aktion, flug_id, grund, zusammenfassung
@@ -519,7 +523,7 @@ class Hotline(Agent):
             except TimeoutError:
                 pass
         consent = (self._phase == "answered" and turn is self._transcribed
-                   and turn.is_set() and clear_consent(self._reply))
+                   and turn.is_set() and clear_consent(self._reply, self._action))
         if self._closed or not proposal or proposal != self._proposal or (bestaetigt and not consent):
             await self._progress("bestaetigen", "fehler")
             return json.dumps({
