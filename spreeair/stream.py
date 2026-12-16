@@ -155,6 +155,8 @@ async def bridge(socket, factory, *, allow_writes=False, limit=270, text_only=Fa
         if "outcome" in event:
             msg["outcome"] = event["outcome"]
         emit(msg)
+        if text_only and event.get("notice"):
+            emit({"type": "transcript", "role": "assistant", "interim": True, "text": event["notice"]})
 
     speaker = None if text_only else Speaker(emit)
 
@@ -193,6 +195,7 @@ async def bridge(socket, factory, *, allow_writes=False, limit=270, text_only=Fa
         session.on("agent_state_changed", lambda e: emit({"type": "state", "state": e.new_state}))
         session.on("close", lambda _: stopped.set())
         session.on("error", provider_error)
+        agent.set_deadline(monotonic() + limit)
         async with asyncio.timeout(limit):
             # The browser can close while the provider is connecting.
             ready = asyncio.Event()

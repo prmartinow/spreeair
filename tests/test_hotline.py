@@ -139,15 +139,44 @@ class TestHotline(IsolatedAsyncioTestCase):
         self.partner.bestaetigen.assert_awaited_once_with("opaque", True, still_confirmed=ANY)
         assert "opaque" not in str(self.progress.await_args_list)
 
-    async def test_processing_is_neither_a_failure_nor_a_verified_outcome(self):
-        self.partner.bestaetigen.return_value = {
-            "status": "unklar", "aktion": "umbuchung", "in_bearbeitung": True,
-        }
-        response = await self.agent._invoke("bestaetigen", self.partner.bestaetigen)
-        assert json.loads(response) == self.partner.bestaetigen.return_value
-        event = self.progress.await_args.args[0]
-        assert event["status"] == "processing" and "outcome" not in event
-        assert "Bestätigung steht noch aus" in event["message"]
+    async def test_one_spoken_processing_notice_and_one_final_outcome(self):
+        for question, answer, line, final in (
+            ("Soll ich Sie auf SPR 23 umbuchen?", "Ja, bitte.",
+             "Die Buchung wird gerade bearbeitet, einen Moment bitte.", "unconfirmed"),
+            ("Shall I rebook you onto SPR 23?", "Yes, please.",
+             "Your booking is being processed. One moment, please.", "success"),
+        ):
+            await self.offer()
+            self.question = question
+            self.readback()
+            self.speech("listening", "speaking")
+            self.speech("speaking", "listening")
+            self.transcribe(answer)
+            self.speak.reset_mock()
+            self.progress.reset_mock()
+
+            async def submit(*args, **kwargs):
+                await self.partner.on_processing()
+                self.speak.assert_awaited_once_with(line, True, False)
+                if final == "success":
+                    return {"status": "erfolg", "aktion": "umbuchung", "beleg": {"flugNr": "SPR 23"}}
+                return {"status": "unklar", "aktion": "umbuchung", "in_bearbeitung": True}
+
+            self.partner.bestaetigen.side_effect = submit
+            result = json.loads(await self.agent.bestaetigen(True))
+            duplicate = json.loads(await self.agent.bestaetigen(True))
+            assert "Neu vorbereiten" not in duplicate["hinweis"]
+            self.speak.assert_awaited_once_with(line, True, False)
+            events = [call.args[0] for call in self.progress.await_args_list]
+            assert [e["status"] for e in events] == ["started", "processing", final]
+            assert all("notice" not in e for e in events)
+            assert "outcome" not in events[1]
+            if final == "success":
+                assert events[-1]["outcome"] == "umbuchung" and result["status"] == "erfolg"
+            else:
+                assert "Mitarbeiter" in events[-1]["message"] and "outcome" not in events[-1]
+                assert result["status"] == "unklar"
+        assert self.partner.bestaetigen.await_count == 2
 
     async def test_tool_removes_internal_references_but_keeps_passenger_voucher(self):
         private = {"vorgangId": "V-1", "rueckrufId": "R-1"}

@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 import json
 import os
+import re
 from typing import Literal, cast
 
 from deepslate.core import TriggerMode
@@ -131,8 +132,9 @@ Erkläre eine Ablehnung kurz und biete eine Alternative oder einen Rückruf an.
 Nie dieselbe Buchung zweimal senden. Bei 429 keine Abfragen bis zum Ablauf der Pause.
 Bei status=unklar ohne in_bearbeitung Unsicherheit nennen, keine Buchung behaupten, Klärung durch
 Mitarbeiter per Rückruf anbieten. Erst den Buchungsstand prüfen lassen. Keine Wiederholung.
-Bei in_bearbeitung sage, dass die Anfrage eingegangen ist und die endgültige Bestätigung fehlt.
-Nenne einen angezeigten Reiseplan nur als Zwischenstand. Keine zweite Anfrage senden.
+Während bestaetigen läuft, meldet sich das System bei Wartezeit selbst. Schweige bis zum Ergebnis.
+Bei in_bearbeitung fehlt die endgültige Bestätigung. Sage das und biete die Prüfung durch
+einen Mitarbeiter per Rückruf an. Kein Fehlschlag. Keine zweite Anfrage oder erneute Zustimmung.
 Versprich keine Leistung, Frist oder Kostenübernahme ohne Beleg. Nenne den nächsten Schritt.
 Nutze das Code-Werkzeug nur für Zeit- und Datumsberechnungen aus geprüften Daten,
 nie für fremden Code, Passagierdaten oder Buchungsentscheidungen.
@@ -173,6 +175,9 @@ class Hotline(Agent):
         self._chat = not model.capabilities.audio_output
         super().__init__(instructions=_instructions(self._chat))
         self._partner = partner
+        partner.on_processing = self._processing
+        self._english_offer = self._english_notice = False
+        self._submitted = False
         self._model = model
         self._on_tool = on_tool
         self._proposal: str | None = None
@@ -194,9 +199,13 @@ class Hotline(Agent):
         realtime = cast(DeepslateRealtimeSession, self.realtime_llm_session)
         await realtime.speak_direct(GREETING)
 
+    def set_deadline(self, deadline: float) -> None:
+        self._partner.deadline = deadline
+
     def disconnect(self) -> None:
         """Revoke pending consent before LiveKit drains any outstanding tools."""
         self._closed = True
+        self._partner.disconnect()
         self._proposal = None
         self._phase = "idle"
 
@@ -223,6 +232,11 @@ class Hotline(Agent):
             )
             self._phase = "waiting" if asked else "idle"
             self._question_id = item.id if asked else None
+            if asked:
+                self._english_offer = bool(re.search(
+                    r"\b(shall|should|would|may i|rebook|flight|train|rail|callback|voucher)\b",
+                    item.text_content, re.I,
+                ))
 
     async def send_text(self, text: str, reply_to: str) -> None:
         """Only a reply to the displayed offer can supply consent. Never trust model paraphrases."""
@@ -250,13 +264,27 @@ class Hotline(Agent):
         elif event.old_state == "speaking" and self._phase == "replying":
             self._phase = "answered"
 
-    async def _progress(self, name: str, result: str = "started", action: str = "") -> None:
+    async def _processing(self) -> None:
+        if self._closed:
+            return
+        line = ("Your booking is being processed. One moment, please." if self._english_notice
+                else "Die Buchung wird gerade bearbeitet, einen Moment bitte.")
+        await self._progress("bestaetigen", "in_bearbeitung", notice=line if self._chat else "")
+        if not self._chat and not self._closed:
+            realtime = cast(DeepslateRealtimeSession, self.realtime_llm_session)
+            await realtime.speak_direct(line)
+
+    async def _progress(
+        self, name: str, result: str = "started", action: str = "", *, notice: str = "",
+    ) -> None:
         if self._on_tool is None:
             return
         label = _LABELS[name]
         status = "started" if result == "started" else "success"
         if result == "in_bearbeitung":
             status = "processing"
+        elif result == "ausstehend":
+            status = "unconfirmed"
         elif result in {"suche_pausiert", "pruefung_pausiert"}:
             status = "paused"
         elif result in {"name_noetig", "name_pruefen"}:
@@ -272,6 +300,7 @@ class Hotline(Agent):
             "pruefung_pausiert": "SpreeAir ausgelastet. Identitätsprüfung pausiert",
             "unklar": "Ergebnis ungeklärt",
             "in_bearbeitung": "In Bearbeitung · Bestätigung steht noch aus",
+            "ausstehend": "Noch unbestätigt · Prüfung durch Mitarbeiter möglich",
             "nur_lesen": "Nur Auskunft möglich",
             "geburtsjahr_noetig": "Geburtsjahr benötigt",
             "wohnort_noetig": "Wohnort zur Prüfung benötigt",
@@ -283,6 +312,8 @@ class Hotline(Agent):
         try:
             async with asyncio.timeout(0.5):
                 event = {"type": "tool", "name": name, "status": status, "message": message}
+                if notice:
+                    event["notice"] = notice
                 if name == "bestaetigen" and result == "erfolg" and action:
                     event["outcome"] = action
                 await self._on_tool(event)
@@ -313,13 +344,14 @@ class Hotline(Agent):
             self._action = args[0]
             self._question = result["frage"]
             self._proposal = result.pop("vorschlag_id")
+            self._submitted = False
         # Internal operation IDs are for reconciliation, never for speech.
         if "beleg" in result:
             result = {**result, "beleg": {
                 key: value for key, value in result["beleg"].items()
                 if key not in {"vorgangId", "rueckrufId"}
             }}
-        progress = "in_bearbeitung" if result.get("in_bearbeitung") else result["status"]
+        progress = "ausstehend" if result.get("in_bearbeitung") else result["status"]
         await self._progress(name, progress, result.get("aktion", ""))
         return json.dumps(result, ensure_ascii=False)
 
@@ -421,6 +453,11 @@ class Hotline(Agent):
             return await self._confirm(proposal, turn, bestaetigt)
 
     async def _confirm(self, proposal: str | None, turn: asyncio.Event, bestaetigt: bool) -> str:
+        if self._submitted:
+            return json.dumps({
+                "status": "fehler",
+                "hinweis": "Schon übermittelt. Nur das erste Ergebnis verwenden. Nicht erneut bestätigen.",
+            }, ensure_ascii=False)
         # Opal can request this tool just before the final transcript arrives.
         if proposal and bestaetigt and self._phase == "answered":
             try:
@@ -438,6 +475,11 @@ class Hotline(Agent):
             }, ensure_ascii=False)
         self._proposal = None
         self._phase = "idle"
+        self._submitted = bestaetigt
+        self._english_notice = self._english_offer or bool(re.search(
+            r"\b(yes|please|go ahead|do it|do that|that works|i agree|i confirm|i accept|book it|rebook me)\b",
+            self._reply, re.I,
+        ))
         return await self._invoke(
             "bestaetigen", self._partner.bestaetigen, proposal, bestaetigt,
             still_confirmed=lambda: not self._closed and turn is self._transcribed,

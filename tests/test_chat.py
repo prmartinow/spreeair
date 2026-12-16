@@ -281,3 +281,115 @@ def test_chat_resumes_paused_name_search_before_selecting_a_passenger(monkeypatc
                     assert searches == ["Müller", "Mueller"]
             assert replies[-1]["passagier"]["ziel"] == "MUC"
             assert searches == ["Müller", "Mueller", "Mueller"]
+
+
+@pytest.mark.parametrize("delay", [11, 40])
+def test_pending_booking_through_chat_with_one_submission(monkeypatch, airline, delay):
+    from datetime import date
+    import httpx
+    from starlette.testclient import TestClient
+    from spreeair import partner as api
+    from spreeair.live_app import make_app
+    from spreeair.stream import bridge
+
+    person = dict(id="P-1", vorname="Kim", nachname="Müller", geburtsjahr=1971,
+                  wohnort="Berlin", ziel="MUC", status="GESTRANDET")
+    flight = dict(id="F-23", flugNr="SPR 23", ziel="MUC", zielName="München",
+                  datum="2026-12-16", abflug="19:30", stat="OK", freiePlaetze=2)
+    clock = Mock(return_value=0)
+    monkeypatch.setattr(api, "monotonic", clock)
+    posts, reads, agents, results = [], [], [], []
+
+    def transport(request):
+        path = request.url.path.removeprefix("/api/v1/")
+        if request.method == "POST":
+            posts.append(path)
+            return httpx.Response(202, json={"status": "PENDING", "vorgangId": "V-9"})
+        if posts:
+            assert request.method == "GET" and path == "passagiere/P-1"
+            reads.append(clock())
+            if clock() >= delay:
+                person.update(status="UMGEBUCHT", aktuellerFlug="SPR 23")
+        return httpx.Response(200, json={
+            "passagiere": {"treffer": [person]}, "passagiere/P-1": person,
+            "fluege/F-23": flight, "regeln": {"version": "v1", "regeln": ["Gleiches Ziel"]},
+            "lage": {"meldungen": []},
+        }[path])
+
+    async def wait(_, seconds):
+        clock.return_value += seconds
+        await asyncio.sleep(0)
+
+    monkeypatch.setattr(api.Partner, "_wait", wait)
+    _, constructor = airline
+    constructor.side_effect = lambda *a, **kw: api.Partner(
+        *a, **kw, today=date(2026, 12, 16), transport=httpx.MockTransport(transport),
+    )
+
+    def factory(**kwargs):
+        session, agent = hotline.create_session(**kwargs)
+        agents.append(agent)
+        return session, agent
+
+    turns = [
+        ("Kim Müller", "suche", {"vorname": "Kim", "nachname": "Müller"}),
+        ("1971", "verifiziere", {"geburtsjahr": 1971}),
+        ("Please rebook me", "vorbereiten", {"aktion": "umbuchung", "flug_id": "F-23"}),
+        ("Yes, please", "bestaetigen", {"bestaetigt": True}),
+    ]
+
+    async def question(_, text, trigger):
+        turn = 2 * len(results) + 1
+        expected, tool, args = turns[len(results)]
+        assert expected == text
+        rt = agents[0].realtime_llm_session
+        await rt.on_response_begin(turn)
+        await rt.on_tool_call(str(turn), tool, args, turn)
+        await rt.on_response_end(turn)
+
+    async def result(_, call_id, body):
+        results.append(json.loads(body))
+        turn = int(call_id) + 1
+        rt = agents[0].realtime_llm_session
+        await rt.on_response_begin(turn)
+        line = "Shall I rebook you onto SPR 23?" if turn == 6 else "Test response"
+        await rt.on_text_fragment(line, turn)
+        await rt.on_response_end(turn)
+
+    monkeypatch.setattr(DeepslateSession, "send_text", question)
+    monkeypatch.setattr(DeepslateSession, "send_tool_response", result)
+    origin = "https://hotline.example"
+    headers = {"origin": origin}
+    code = secrets.token_urlsafe(24)
+    monkeypatch.setenv("SPREEAIR_PUBLIC_HOST", "hotline.example")
+    monkeypatch.setenv("SPREEAIR_CODE_SHA256", hashlib.sha256(code.encode()).hexdigest())
+    with TestClient(make_app(bridge, factory, writable=True), base_url=origin, follow_redirects=False) as http:
+        assert http.post("/live/login", headers=headers, data={"code": code}).status_code == 303
+        with http.websocket_connect("wss://hotline.example/live/api/chat", headers=headers) as ws:
+            assert ws.receive_json()["allowWrites"]
+            reply = ""
+            for text, _, _ in turns:
+                ws.send_json({"text": text, "replyTo": reply})
+                events = []
+                for _ in range(25):
+                    event = ws.receive_json()
+                    events.append(event)
+                    if event.get("role") == "assistant" and event.get("id"):
+                        reply = event["id"]
+                        break
+                assert event.get("id")
+            assert posts == ["umbuchung"] and reads == list(range(0, min(delay + 3, 25), 3))
+            assert "V-9" not in str(events) + str(results) and "P-1" not in str(events)
+            assert [e["text"] for e in events if e.get("interim")] == [
+                "Your booking is being processed. One moment, please."
+            ]
+            feed = [e for e in events if e["type"] == "tool"]
+            final = "success" if delay == 11 else "unconfirmed"
+            assert [e["status"] for e in feed] == ["started", "processing", final]
+            notice = next(i for i, e in enumerate(events) if e.get("interim"))
+            assert events.index(feed[1]) < notice < events.index(feed[2])
+            if delay == 11:
+                assert feed[-1]["outcome"] == "umbuchung"
+                assert results[-1]["beleg"]["flugNr"] == "SPR 23"
+            else:
+                assert "outcome" not in feed[-1] and "Rückruf" in results[-1]["hinweis"]
