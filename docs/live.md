@@ -18,13 +18,13 @@ The agent uses the team's partner API. It can read the strike rules, announcemen
 1. Prepare one rebooking, hotel, domestic train voucher, lounge pass or callback. A pending proposal holds the request and a snapshot of its conditions.
 2. Ask the caller. The backend checks for an uninterrupted question about that service, a new completed turn and a short affirmative final transcript. A question, silence or conditional answer does not qualify. If unclear, repeat the question and ask for “Ja, bitte” or “Yes, please”.
 3. Recheck the passenger, rules and availability before submitting. The proposal can be used once. Changes to the offer require new consent.
-4. Check the passenger record for a rebooking. Other services require a matching receipt. Missing evidence leaves the result unresolved. Do not retry an uncertain request. Check the Desk and arrange help.
+4. A confirmed rebooking requires HTTP 200, OK, the matching passenger and flight, and a matching passenger record. A timeout is unresolved even if the record changed. Other services require a matching receipt. Missing evidence leaves the result unresolved. Do not retry an uncertain request. Check the Desk and arrange help.
 
 The transcript checks complement the model's interpretation. They cannot guarantee accurate speech recognition. Each call owns its audio, transcript, identity checks and one-use consent. The single worker serializes final checks, submission and readback for the same passenger ID or replacement flight. It tracks completed and uncertain actions across calls in memory. Restarting clears this protection. Always reconcile uncertain outcomes in the airline system before further action. Other clients changing records directly are outside the worker's control.
 
 ## Strike updates
 
-Use the current airline state for each decision. During a call, the adapter fetches the latest rules and operations notices during the search, preparation and final check. If a flight sells out, a rule changes or the flight details change, discard the proposal and ask for fresh consent. A 429 response pauses further requests on that call. An uncertain submission stays blocked until reconciled.
+Use the current airline state for each decision. During a call, the adapter fetches the latest rules and operations notices during the search, preparation and final check. If a flight sells out, a rule changes or the flight details change, discard the proposal and ask for fresh consent. The live Berlin clock and the airline response time set the departure cutoff. A delayed departure at 19:35 plus 30 minutes stays eligible until 20:05, exclusive. Rail offers also recheck the alternatives before submission. A definitive refusal blocks the same request for that passenger in this worker. A 429 response pauses further requests on that call. An uncertain submission stays blocked until reconciled.
 
 | Situation | Expected behavior |
 | --- | --- |
@@ -64,6 +64,15 @@ Supply the following settings at runtime through a secret manager or deployment 
 | `SPREEAIR_ALLOW_WRITES` | Defaults to read-only. Only `confirmed` enables consent-gated changes to competition data. |
 
 Use one replica with one worker. Chat and voice share the configured conversation limit. Everyone signs in with the same team code, which gives each browser a separate session with the configured write access. At capacity, new callers get a busy message. A login can start three calls per rolling minute, with a shared limit of three times the configured capacity. Login sessions expire after four hours or a restart. Preview calls and chats consume credits and the provider retains conversations. Do not log transcripts, provider URLs containing credentials or raw tool payloads.
+
+## Three-minute jury rehearsal
+
+1. **0:00–0:25** Ask a caller to identify themselves using the fictional first name, surname and birth year. Ask for the city only if the year still matches several records.
+2. **0:25–1:10** Request a flight to Munich tonight. Check the departure time. Ask “What does it cost?” and verify that no change occurs. Listen to the renewed offer and say “Ja, bitte.”
+3. **1:10–2:10** If a seat disappears, hear why the first offer failed. Wait for a new flight number and departure time before saying “Okay, mach das.” Only a confirmed receipt should appear. If the seat remains available, show the actual result. Never induce a race by making a second live booking.
+4. **2:10–3:00** Open the Agent Desk audit log. Match the successful operation with its passenger record. A lost seat during the final check should produce no submission for that seat. For a repeatable demonstration, label the offline last-seat scenario as simulated.
+
+For Frankfurt, offer rail early. For Lisbon, Copenhagen and Amsterdam, check flights before overnight support. Only offer a hotel if no eligible flight leaves today and the current rules permit accommodation. When hotels are closed, offer a separately confirmed callback. Verify each action in the Desk. Do not retry an uncertain submission.
 
 ## Before the jury
 
