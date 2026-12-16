@@ -69,7 +69,14 @@ form{gap:10px}
 #talk{min-width:113px;background:var(--accent);color:#1f2421;border-radius:14px;height:52px;font-weight:740;font-size:16px}
 #talk:hover{background:#ff7447}
 #talk.recording{background:#aa3417;color:#fff}
-#hint{font-size:12px;color:var(--muted);margin:10px 0 0;text-align:center}
+.mode,.mode label{display:flex;align-items:center}
+.mode{font-size:12px;gap:12px;color:var(--muted);margin-top:12px;justify-content:space-between}
+.mode label{cursor:pointer;gap:6px;white-space:nowrap;font-weight:650}
+#automatic{appearance:none;cursor:pointer;background:#c4cfce;width:28px;height:16px;border-radius:20px;margin:0;padding:3px}
+#automatic::before{content:"";display:block;width:10px;height:10px;border-radius:50%;background:white}
+#automatic:checked{background:#16715c}
+#automatic:checked::before{transform:translateX(12px)}
+#hint{text-align:right}
 aside{display:grid;gap:18px;min-width:0}
 .ticket{position:relative;background:#ffdfbf;background:linear-gradient(109deg,#ffe4c9,#ffceac);border-color:#ecc7a8}
 .route{padding:23px 24px 20px;position:relative;isolation:isolate}

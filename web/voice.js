@@ -4,8 +4,8 @@ const FRAME_MS = 20;
 const stopTracks = stream => stream?.getTracks().forEach(track => track.stop());
 
 export class Voice {
-  constructor({ onState, onClip, onError, onLevel }) {
-    this.events = { onState, onClip, onError, onLevel };
+  constructor({ onState, onClip, onError, onLevel, onFinished }) {
+    this.events = { onState, onClip, onError, onLevel, onFinished };
     this.state = "idle";
   }
 
@@ -151,6 +151,7 @@ export class Voice {
       clearTimeout(this.speechTimer);
       this.playback = null;
       this.change("idle");
+      this.events.onFinished?.();
     };
     this.speechTimer = setTimeout(failed, 4500);
     try {

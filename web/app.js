@@ -52,10 +52,19 @@ function redraw() {
 new ResizeObserver(redraw).observe(wave);
 
 let state, sound = true, busy = "", generation = 0;
+const automatic = el("automatic");
+function disarm() {
+  automatic.checked = false;
+  voice.cancel();
+}
+function listenNext() {
+  if (automatic.checked && !document.hidden && state && !busy && !ended()) voice.start();
+}
 const voice = new Voice({
+  onFinished: listenNext,
   onState: () => { redraw(); controls(); },
   onClip: transcribe,
-  onError: message => { el("fault").textContent = message; },
+  onError: message => { disarm(); el("fault").textContent = message; controls(); },
   onLevel: n => { level = n; if (quiet.matches) redraw(); },
 });
 const path = () => "/api/calls/" + state.id;
@@ -63,7 +72,7 @@ const ended = () => state && ["complete", "stopped", "referred"].includes(state.
 
 function play() {
   if (!state || busy) return;
-  if (voice.state === "speaking") return voice.cancel();
+  if (voice.state === "speaking") return disarm();
   sound = true;
   voice.speak(state.reply, state.playback ? path() + "/audio/" + state.version : null);
 }
@@ -73,6 +82,9 @@ function controls() {
   const stop = mic || requesting;
   const disabled = !!busy || !state;
   const finished = ended();
+  if (finished) automatic.checked = false;
+  automatic.parentElement.hidden = !!finished || !state?.speech;
+  automatic.disabled = disabled || (stop && !automatic.checked);
   el("sound").setAttribute("aria-label", sound ? "Mute voice" : "Enable voice and hear reply");
   el("sound").title = el("sound").getAttribute("aria-label");
   el("sound").setAttribute("aria-pressed", sound);
@@ -89,7 +101,8 @@ function controls() {
   for (const b of el("quick").children) b.disabled = disabled || stop;
   el("hint").textContent = finished ? "This rehearsal has ended." :
     !state?.speech ? "Use the text field to reply." :
-    mic ? "Pause to send, or press Escape to discard." :
+    mic ? "Pause to send. Escape to stop." :
+    automatic.checked ? "I’ll listen after each reply. Tap Talk to interrupt." :
     voice.state === "speaking" ? "Tap Talk to interrupt the assistant." :
     "Tap Talk to speak. Pause to send your reply.";
 }
@@ -174,7 +187,7 @@ async function api(url, data) {
 
 async function restart() {
   const run = ++generation;
-  voice.cancel();
+  disarm();
   busy = "Connecting…";
   state = null;
   el("message").value = "";
@@ -210,6 +223,7 @@ async function send(text) {
     render();
     if (sound) play();
   } catch {
+    if (run === generation) automatic.checked = false;
     // A lost HTTP response may hide a successful change. Never resubmit automatically.
     if (run !== generation) return;
     try {
@@ -239,20 +253,32 @@ async function transcribe(pcm) {
     busy = "";
     controls();
     if (text.trim()) await send(text);
-    else el("fault").textContent = "I didn’t hear a reply. Try again or type your answer.";
+    else {
+      disarm();
+      el("fault").textContent = "I didn’t hear a reply. Try again or type your answer.";
+    }
   } catch {
     if (run !== generation) return;
     busy = "";
+    disarm();
     el("fault").textContent = "Couldn’t recognise that. Try again or type your answer.";
     controls();
   }
 }
 
+automatic.onchange = () => {
+  el("fault").textContent = "";
+  if (automatic.checked) {
+    sound = true;
+    if (voice.state !== "speaking") play();
+  } else disarm();
+  controls();
+};
 el("restart").onclick = restart;
 el("scenario").onchange = restart;
 el("sound").onclick = () => {
   sound = !sound;
-  if (!sound && voice.state === "speaking") voice.cancel();
+  if (!sound) disarm();
   else if (sound && voice.state === "idle") play();
   controls();
 };
@@ -265,9 +291,10 @@ el("form").onsubmit = event => {
 el("talk").onclick = () => {
   el("fault").textContent = "";
   if (voice.recording) voice.stop();
-  else if (voice.state === "requesting") voice.cancel();
+  else if (voice.state === "requesting") disarm();
   else voice.start();
 };
-document.addEventListener("keydown", event => { if (event.key === "Escape") voice.cancel(); });
-window.addEventListener("pagehide", () => voice.cancel());
+document.addEventListener("keydown", event => { if (event.key === "Escape") disarm(); });
+window.addEventListener("pagehide", disarm);
+document.addEventListener("visibilitychange", () => { if (document.hidden) disarm(); });
 restart();

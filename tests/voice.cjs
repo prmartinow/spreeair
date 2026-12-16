@@ -7,7 +7,7 @@ const { execFileSync } = require("node:child_process");
 const base = "http://127.0.0.1:8796/";
 async function exercise(browser) {
   const page = await browser.newPage({viewport: {width: 1280, height: 900}});
-  page.setDefaultTimeout(12500);
+  page.setDefaultTimeout(24000);
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
   page.on("response", r => { if (!r.ok()) errors.push(String(r.status())); });
@@ -38,18 +38,21 @@ async function exercise(browser) {
   });
   await page.goto(base);
   await page.waitForSelector("#quick button");
-  const check = async (text, expected, speaker = "slt") => {
+  const check = async (text, expected, speaker = "slt", auto = false) => {
     const pcm = execFileSync("ffmpeg", ["-v","error","-f","lavfi","-i",
       "flite=text='" + text + "':voice=" + speaker,"-af","adelay=300,apad=pad_dur=0.65",
       "-ar","16000","-ac","1","-f","s16le","-"]);
     await page.evaluate(b => { window.pcm = b; }, pcm.toString("base64"));
     const count = await page.evaluate(() => played);
     const resp = page.waitForResponse(r => r.url().endsWith("/turn"));
-    await page.click("#talk");
+    if (auto) {
+      await page.check("#automatic");
+      await page.waitForFunction(() => document.querySelector("#status").textContent === "Listening");
+    } else await page.click("#talk");
     const result = await (await resp).json();
     console.log(text, "→", result.history.at(-2).text, result.phase, result.booking.status, result.offer?.id);
     assert.equal(result.phase, expected);
-    await page.waitForFunction(n => window.played > n, count);
+    await page.waitForFunction(n => window.played > n, count + Number(auto));
     assert(await page.evaluate(() => window.tracks.every(t => t.readyState === "ended")));
     await page.evaluate(() => window.context.close());
     return result;
@@ -67,7 +70,8 @@ async function exercise(browser) {
   const rail = await check("please confirm voucher", "complete");
   assert.equal(rail.booking.receipt, "RV-4826");
   await page.click("#restart");
-  const help = await check("I need a human", "referred");
+  const help = await check("I need a human", "referred", "slt", true);
+  assert.equal(await page.isChecked("#automatic"), false);
   assert.ok(help.booking.case_id);
   assert.deepEqual(errors, []);
   console.log("Three audio scenarios passed");
