@@ -177,8 +177,14 @@ async function exercise(browser, viewport) {
     "✓ Lounge access confirmed",
   ]);
   assert.equal(await page.locator(".tool").count(), 8);
+  confirm("started");
+  tool("bestaetigen", "processing", "In Bearbeitung · Bestätigung steht noch aus");
+  await page.getByText("Processing · Awaiting final confirmation", {exact:true}).waitFor();
+  assert.equal(await page.locator(".tool").last().getAttribute("class"), "tool");
+  assert.equal(await page.locator(".verified").count(), 5);
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await language("de");
+  assert.equal(await page.locator(".tool").last().textContent(), "In Bearbeitung · Bestätigung steht noch aus");
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   calls[1].ws.send(Buffer.alloc(4800));
   send({type:"end"});

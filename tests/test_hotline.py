@@ -139,6 +139,16 @@ class TestHotline(IsolatedAsyncioTestCase):
         self.partner.bestaetigen.assert_awaited_once_with("opaque", True, still_confirmed=ANY)
         assert "opaque" not in str(self.progress.await_args_list)
 
+    async def test_processing_is_neither_a_failure_nor_a_verified_outcome(self):
+        self.partner.bestaetigen.return_value = {
+            "status": "unklar", "aktion": "umbuchung", "in_bearbeitung": True,
+        }
+        response = await self.agent._invoke("bestaetigen", self.partner.bestaetigen)
+        assert json.loads(response) == self.partner.bestaetigen.return_value
+        event = self.progress.await_args.args[0]
+        assert event["status"] == "processing" and "outcome" not in event
+        assert "Bestätigung steht noch aus" in event["message"]
+
     async def test_tool_removes_internal_references_but_keeps_passenger_voucher(self):
         private = {"vorgangId": "V-1", "rueckrufId": "R-1"}
         self.partner.bestaetigen.return_value = {

@@ -56,6 +56,7 @@ const english = new Map([
   ["Das Zeitlimit des Gesprächs ist erreicht.", "This conversation reached its time limit."],
   ["Die Verbindung ist fehlgeschlagen. Bitte versuche es erneut.", "Couldn’t connect. Please try again."],
   ["Ergebnis ungeklärt", "Outcome uncertain"],
+  ["In Bearbeitung · Bestätigung steht noch aus", "Processing · Awaiting final confirmation"],
   ["Nur Auskunft möglich", "Information only"],
   ["Geburtsjahr benötigt", "Year of birth needed"],
   ["Wohnort zur Prüfung benötigt", "City needed for verification"],

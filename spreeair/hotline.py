@@ -126,7 +126,7 @@ lies sie langsam vor. Interne Vorgangsnummern bleiben vertraulich. Keine E-Mail 
 Bei status=fehler folge dem hinweis. Ein Rückruf ist keine Weiterleitung.
 Erkläre eine Ablehnung kurz und biete eine Alternative oder einen Rückruf an.
 Nie dieselbe Buchung zweimal senden. Bei 429 keine Abfragen bis zum Ablauf der Pause.
-Bei status=unklar Unsicherheit nennen, keine Buchung behaupten, Klärung durch
+Bei status=unklar ohne in_bearbeitung Unsicherheit nennen, keine Buchung behaupten, Klärung durch
 Mitarbeiter per Rückruf anbieten. Erst den Buchungsstand prüfen lassen. Keine Wiederholung.
 Bei in_bearbeitung sage, dass die Anfrage eingegangen ist und die endgültige Bestätigung fehlt.
 Nenne einen angezeigten Reiseplan nur als Zwischenstand. Keine zweite Anfrage senden.
@@ -249,12 +249,15 @@ class Hotline(Agent):
             return
         label = _LABELS[name]
         status = "started" if result == "started" else "success"
-        if result in {"fehler", "unklar", "nur_lesen"}:
+        if result == "in_bearbeitung":
+            status = "processing"
+        elif result in {"fehler", "unklar", "nur_lesen"}:
             status = "error"
         message = {
             "started": label,
             "fehler": f"{label} fehlgeschlagen",
             "unklar": "Ergebnis ungeklärt",
+            "in_bearbeitung": "In Bearbeitung · Bestätigung steht noch aus",
             "nur_lesen": "Nur Auskunft möglich",
             "geburtsjahr_noetig": "Geburtsjahr benötigt",
             "wohnort_noetig": "Wohnort zur Prüfung benötigt",
@@ -302,7 +305,8 @@ class Hotline(Agent):
                 key: value for key, value in result["beleg"].items()
                 if key not in {"vorgangId", "rueckrufId"}
             }}
-        await self._progress(name, result["status"], result.get("aktion", ""))
+        progress = "in_bearbeitung" if result.get("in_bearbeitung") else result["status"]
+        await self._progress(name, progress, result.get("aktion", ""))
         return json.dumps(result, ensure_ascii=False)
 
     @function_tool()
