@@ -54,7 +54,7 @@ def test_changed_reference_takes_priority_over_new_deadline():
 
 
 @pytest.mark.parametrize("phrase", [
-    "yes", "confirm", "mm-hmm", "confirm flight?", "confirm flight…", "don't confirm flight",
+    "yes?", "yes…", "Ja, aber", "confirm", "mm-hmm", "confirm flight?", "confirm flight…", "don't confirm flight",
     "confirm flight but only if it's free", "confirm voucher", "leave my booking alone",
 ])
 def test_unqualified_consent_must_match_offer_kind(phrase):
@@ -136,3 +136,47 @@ def test_failed_handoff_returns_to_open_choice():
     assert not failed["booking"]["case_id"]
     assert failed["phase"] == "review" and failed["offer"] == state["offer"]
     assert respond(call, failed, "train voucher")["offer"]["kind"] == "rail"
+
+
+@pytest.mark.parametrize("opening,answer,question", [
+    ("4826", "Yes, please.", "Shall I rebook both of you on SP 204 to Munich on December 16 at 18:30?"),
+    ("4826", "Yes!", "Shall I rebook both of you on SP 204 to Munich on December 16 at 18:30?"),
+    ("Hallo, Buchungsnummer 4826", "Ja", "Soll ich Sie beide auf SP 204 nach München am 16. Dezember um 18:30 Uhr umbuchen?"),
+    ("Deutsch, Buchungscode 4826", "Ja, bitte.", "Soll ich Sie beide auf SP 204 nach München am 16. Dezember um 18:30 Uhr umbuchen?"),
+])
+def test_one_complete_question_and_one_answer(opening, answer, question):
+    call = Call(Airline())
+    offer = call.turn(opening)
+    assert offer["reply"].endswith(question) and offer["reply"].count("?") == 1
+    assert offer["decision"] and offer["booking"]["attempts"] == 0
+    done = respond(call, offer, answer)
+    assert done["phase"] == "complete" and "TK-204" in done["reply"]
+    assert done["booking"]["attempts"] == done["booking"]["writes"] == 1
+
+
+@pytest.mark.parametrize("detour", ["What about a hotel?", "English please", "Deutsch", "Nein", "No"])
+def test_yes_after_a_different_question_cannot_use_an_old_decision(detour):
+    call, offer = review()
+    aside = respond(call, offer, detour)
+    assert not aside["decision"]
+    reply = call.turn("Yes", version=aside["version"], decision=offer["decision"])
+    assert reply["booking"]["attempts"] == 0
+
+
+def test_new_terms_for_same_flight_require_a_new_yes():
+    from dataclasses import replace
+
+    call, first = review()
+    call.airline._available[0] = replace(call.offer, departure="18:45")
+    updated = respond(call, first, "Yes")
+    assert updated["booking"]["attempts"] == 0
+    assert "18:45" in updated["reply"] and updated["decision"] != first["decision"]
+    done = respond(call, updated, "Yes, please")
+    assert done["booking"]["attempts"] == 1
+
+
+def test_one_short_answer_is_never_replayed_after_a_pending_submission():
+    call, offer = review("pending")
+    waiting = respond(call, offer, "Ja, bitte")
+    assert waiting["phase"] == "waiting"
+    assert respond(call, waiting, "Yes")["booking"]["attempts"] == 1

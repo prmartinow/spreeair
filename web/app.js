@@ -53,7 +53,11 @@ new ResizeObserver(redraw).observe(wave);
 
 let state, sound = true, busy = "", generation = 0;
 const automatic = el("automatic");
+function invalidateInterruptedOffer() {
+  if (state && voice.state === "speaking") state.decision = "";
+}
 function disarm() {
+  invalidateInterruptedOffer();
   automatic.checked = false;
   voice.cancel();
 }
@@ -216,6 +220,7 @@ async function restart() {
 async function send(text) {
   const run = generation;
   if (!state || busy || ended() || !text.trim()) return;
+  invalidateInterruptedOffer();
   voice.cancel();
   el("fault").textContent = "";
   el("message").value = "";
@@ -298,7 +303,10 @@ el("talk").onclick = () => {
   el("fault").textContent = "";
   if (voice.recording) voice.stop();
   else if (voice.state === "requesting") disarm();
-  else voice.start();
+  else {
+    invalidateInterruptedOffer();
+    voice.start();
+  }
 };
 document.addEventListener("keydown", event => { if (event.key === "Escape") disarm(); });
 window.addEventListener("pagehide", disarm);

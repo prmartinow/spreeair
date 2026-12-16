@@ -45,6 +45,7 @@ class Call:
     def __init__(self, airline: Airline, *, direct: bool = True):
         self.airline = airline
         self.direct = direct
+        self.german = False
         self.flow = Journey()
         self.lock = Lock()
         self.version = 0
@@ -103,11 +104,16 @@ class Call:
             self._say(self._respond(raw, decision))
             # A late approval for an earlier prompt cannot approve the next one.
             if self.flow.review.is_active:
-                self.decision = token_urlsafe(16)
+                asked = self.reply.endswith(self._confirmation())
+                self.decision = token_urlsafe(16) if asked else ""
             return self.data()
 
     def _respond(self, raw, decision):
         text = words(raw)
+        if re.search(r"\b(deutsch|hallo|buchungsnummer|buchungscode|flug|umbuchen|gutschein|bahn)\b", text):
+            self.german = True
+        elif text in ("english", "english please"):
+            self.german = False
         wants_help = re.search(
             r"\b(?:talk|speak|transfer|connect|reach|speak with|need|want|give me|get me|can i have)\b"
             r".*\b(?:human|person|representative|operator|agent|someone|staff)\b", text
@@ -158,8 +164,16 @@ class Call:
             self._withdraw()
             return "I can check today’s departures only. Say “talk to a person” for another date."
         if verified_now:
+            if self.german:
+                return "Ihr Flug nach München fällt leider aus. " + self._search(self.preference)
             return ("Your flight to Munich was cancelled. I’m sorry for the disruption. "
                     + self._search(self.preference))
+        if text in ("deutsch", "deutsch bitte", "english", "english please"):
+            return ("Wir sprechen Deutsch. Wie kann ich helfen?" if self.german
+                    else "We can speak English. How can I help?")
+        if text in ("nein", "nein danke", "nicht umbuchen"):
+            self._withdraw()
+            return "Ihre Buchung bleibt unverändert. Möchten Sie eine andere Verbindung?"
         if text in ("no", "no thanks", "no thank you", "decline", "dont book it", "cancel", "cancel that"):
             self._withdraw()
             return "I haven’t changed the booking. Would you prefer a different flight, a train voucher, or a person?"
@@ -179,6 +193,10 @@ class Call:
                         "Say “talk to a person” to open a service case.")
             if not decision or decision != self.decision:
                 return "Please check the current option. " + self._readback()
+            if self.offer not in self.airline.options():
+                self._withdraw()
+                return ("Dieses Angebot hat sich geändert. " if self.german
+                        else "That offer has changed. ") + self._search()
             self.flow.submit()
             self.events.append(f"Approval received for {self.offer.number}")
             outcome = self.airline.commit(self.offer.id, self.decision)
@@ -203,14 +221,12 @@ class Call:
                     "Say “talk to a person” to open a case.")
         if re.search(r"\b(?:not|no|dont)\b.*\b(?:rail|train|voucher)\b", text):
             return self._search()
-        if re.search(r"\b(train|trains|rail|voucher|vouchers|railway)\b", text):
+        if re.search(r"\b(train|trains|rail|voucher|vouchers|railway|bahn|zug|gutschein)\b", text):
             return self._search("rail")
-        if re.search(r"\b(later|second|last flight|next flight|other flight|318)\b", text):
+        if re.search(r"\b(later|second|last flight|next flight|other flight|späteren?|späterer|318)\b", text):
             return self._search("later")
-        if re.search(r"\b(flight|flights|fly|earlier|earliest|first|plane|options|rebook|204|start over)\b", text):
+        if re.search(r"\b(flight|flights|fly|earlier|earliest|first|plane|options|rebook|204|start over|flug|umbuchen)\b", text):
             return self._search()
-        if self.offer and text in ("yes", "yes please", "ok", "okay", "sure", "book it", "confirm", "yeah"):
-            return "I need the specific choice. " + self._resume()
         if re.search(r"\b(repeat|again|pardon|sorry|what time)\b", text):
             return self._readback() if self.offer else self._resume()
         if re.search(r"\b(angry|ridiculous|outrageous|waiting|frustrated|terrible|awful)\b", text):
@@ -255,18 +271,29 @@ class Call:
 
     def _readback(self):
         o = self.offer
+        if self.german:
+            detail = ("Ein Sitzplatz ist nicht garantiert." if o.kind == "rail"
+                      else f"Sie kommen um {o.arrival} Uhr an. Die Umbuchung ist kostenlos.")
+            return detail + " " + self._confirmation()
         if o.kind == "rail":
             return ("I can issue a free rail voucher for both of you instead of flying. "
                     "It doesn’t guarantee a seat or arrival time. " + self._resume())
-        return (f"{o.number} leaves Berlin today, December 16, at {o.departure} and arrives in Munich "
-                f"at {o.arrival}, local time. Both of you fly at no extra cost. " + self._resume())
+        return (f"You’ll arrive at {o.arrival} local time at no extra cost. " + self._confirmation())
 
     def _resume(self):
         if not self.offer:
             return "Shall I check flights or rail?"
-        if self.offer.kind == "rail":
-            return "Say “please confirm voucher” to accept, or ask for another option."
-        return f"Say “please confirm flight” for {self.offer.number}, or ask for another option."
+        return self._confirmation()
+
+    def _confirmation(self):
+        o = self.offer
+        if o.kind == "rail":
+            if self.german:
+                return "Soll ich Ihnen beiden statt des Fluges einen kostenlosen Bahn-Gutschein nach München ausstellen?"
+            return "Shall I issue a free train voucher to Munich for both of you instead of flying?"
+        if self.german:
+            return f"Soll ich Sie beide auf {o.number} nach München am 16. Dezember um {o.departure} Uhr umbuchen?"
+        return f"Shall I rebook both of you on {o.number} to Munich on December 16 at {o.departure}?"
 
     def _resolve(self):
         if self.airline.status(self.decision) == "confirmed":
@@ -274,6 +301,11 @@ class Call:
             if record["selected"] == self.offer.id and record["receipt"]:
                 self.flow.issued()
                 self.events.append(f"Verified receipt {record['receipt']}")
+                if self.german:
+                    if self.offer.kind == "rail":
+                        return f"Ihr Bahn-Gutschein ist {record['receipt']}. Bitte holen Sie Ihr Gepäck ab."
+                    return (f"Sie sind beide auf {self.offer.number} umgebucht. "
+                            f"Abflug um {self.offer.departure} Uhr. Ihr Beleg ist {record['receipt']}.")
                 if self.offer.kind == "rail":
                     return (f"Your rail voucher is {record['receipt']}. Collect your bags and show the voucher "
                             "at the Berlin Hauptbahnhof ticket desk for tickets. No seat is reserved.")

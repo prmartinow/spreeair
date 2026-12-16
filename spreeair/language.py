@@ -1,6 +1,8 @@
-"""Conservative English turn matching for a repeatable, offline rehearsal."""
+"""Conservative turn matching for a repeatable, offline rehearsal."""
 
 import re
+
+from .consent import clear_consent
 
 
 def words(text: str) -> str:
@@ -46,9 +48,11 @@ def deadline(text: str) -> str | None:
 
 
 def approved(utterance: str, kind: str) -> bool:
-    """Only specific complete phrases authorize an offer. Questions and hedges fail."""
+    """The call checks the current question and decision token before submission."""
     if any(mark in utterance for mark in ("?", "…", "...")):
         return False
+    if clear_consent(utterance):
+        return True
     noun = "flight" if kind == "flight" else "voucher"
     return bool(re.fullmatch(
         rf"(?:yes )?(?:please )?(?:confirm|confirmed) (?:the |this |that )?{noun}(?: please)?",

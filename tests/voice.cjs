@@ -84,11 +84,15 @@ async function exercise(browser) {
   const aside = await check("yes but what about my bags", "review");
   assert.equal(aside.booking.attempts, 0);
   assert.match(aside.reply, /bags/i);
-  const ticket = await check("please confirm flight", "complete");
+  const interrupted = await check("yes please", "review");
+  assert.equal(interrupted.booking.attempts, 0);
+  await page.waitForFunction(() => document.querySelector("#status").textContent === "Ready");
+  const ticket = await check("yes please", "complete");
   assert.equal(ticket.booking.receipt, "TK-204");
   await page.click("#restart");
   await book();
   await check("can i have a train voucher", "review", "rms");
+  await page.waitForFunction(() => document.querySelector("#status").textContent === "Ready");
   const rail = await check("please confirm voucher", "complete");
   assert.equal(rail.booking.receipt, "RV-4826");
   await page.click("#restart");

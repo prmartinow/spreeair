@@ -20,7 +20,7 @@ bash scripts/start.sh
 
 Open [the hotline](http://127.0.0.1:8796/) in a browser on the same computer. First launch downloads the dependencies and two speech models. For a faster start, `bash scripts/start.sh --text` skips speech downloads. Use the speaker button to mute playback. Stop the server with Ctrl+C.
 
-- **Talk** requests microphone access. Say one reply, then pause or tap **Send**. Tap **Talk** during playback to interrupt.
+- **Talk** requests microphone access. Say one reply, then pause or tap **Send**. Tap **Talk** during playback to interrupt. Let the full offer finish before saying “Yes” or “Ja, bitte.” Interrupting invalidates that question.
 - **Hands-free** plays the latest reply and starts listening after each response. Press Escape to stop.
 - Type or use a suggested reply if recognition misses a word. **New call** or a different **Scenario** starts a fresh booking.
 
@@ -32,8 +32,8 @@ Choose **Last seat taken**. Watch the record alongside the transcript.
 | --- | --- |
 | “My code is four eight two six.” | Code **4826** brings up SP 204 for both travellers. |
 | “Yes, but what about my bags?” | The assistant answers the question. The flight is still only an offer. |
-| “Please confirm flight.” | SP 204 sells out. The assistant offers SP 318 and waits for fresh consent. |
-| “Please confirm flight.” | Both travellers move to SP 318. Check the spoken receipt against **TK-318**. |
+| “Yes, please.” | SP 204 sells out. The assistant offers SP 318 and waits for fresh consent. |
+| “Yes.” | Both travellers move to SP 318. Check the spoken receipt against **TK-318**. |
 
 ## Other scenarios
 
