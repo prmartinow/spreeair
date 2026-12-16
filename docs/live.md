@@ -17,6 +17,10 @@ On `/live/api/live`, the browser streams 20 ms frames of signed 16-bit mono audi
 
 The agent uses the team's partner API. It can read the strike rules, announcements, passenger record and available flights. Verification requires a matching first name, surname and year of birth. When names and birth years coincide, ask for the caller's city. If several still match, ask for the original flight number. Keep the previous answers in the next verification request. If the match is still ambiguous, withhold travel details and changes and direct the caller to staff. The tools never return a list of candidates or suggest the answers.
 
+For names entered as “Surname, Given”, chat can correct transposed fields. For ambiguous text or a complete miss, ask for the two fields separately. A missing umlaut can trigger a limited spelling check after a miss. An inferred spelling requires the caller’s city even when the birth year is unique.
+
+A paused search is incomplete. Wait for the airline’s retry interval and the caller’s request before resuming the same search. Completed spelling checks stay private to that conversation. A different name discards them. If the service is unavailable, explain the interruption and offer assistance. Never retry a transaction.
+
 1. Prepare one rebooking, hotel, domestic train voucher, lounge pass or callback. A pending proposal holds the request and a snapshot of its conditions.
 2. Ask the caller. The backend checks for an uninterrupted question about that service, a new completed turn and a short affirmative final transcript. A question, silence or conditional answer does not qualify. If unclear, repeat the question and ask for “Ja, bitte” or “Yes, please”.
 3. Recheck the passenger, rules and availability before submitting. The proposal can be used once. Changes to the offer require new consent.

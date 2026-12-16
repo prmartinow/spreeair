@@ -192,3 +192,92 @@ def test_chat_round_trip_with_public_lookup(monkeypatch, airline):
             assert [x["status"] for x in seen if x.get("name") == "lage"] == ["started", "success"]
             partner.lage.assert_awaited_once()
             partner.bestaetigen.assert_not_awaited()
+
+def test_chat_resumes_paused_name_search_before_selecting_a_passenger(monkeypatch, airline):
+    import httpx
+    from starlette.testclient import TestClient
+    from spreeair import partner as api
+    from spreeair.live_app import make_app
+    from spreeair.stream import bridge
+
+    records = {
+        "P-1": dict(id="P-1", vorname="Kim", nachname="Müller", geburtsjahr=1971,
+                    wohnort="Berlin", ziel="HAM", status="GESTRANDET"),
+        "P-2": dict(id="P-2", vorname="Kim", nachname="Mueller", geburtsjahr=1987,
+                    wohnort="Bonn", ziel="MUC", status="GESTRANDET"),
+    }
+    clock = Mock(return_value=100)
+    monkeypatch.setattr(api, "monotonic", clock)
+    searches, replies, agents = [], [], []
+
+    def transport(request):
+        assert request.method == "GET"
+        path = request.url.path.split("/")[-1]
+        if path != "passagiere":
+            return httpx.Response(200, json=records[path])
+        assert request.url.params["vorname"] == "Kim"
+        searches.append(request.url.params["nachname"])
+        if len(searches) == 2:
+            return httpx.Response(429, headers={"Retry-After": "12"})
+        matches = [p for p in records.values() if p["nachname"] == searches[-1]]
+        return httpx.Response(200, json={"treffer": matches})
+
+    _, constructor = airline
+    constructor.side_effect = lambda *a, **kw: api.Partner(*a, **kw, transport=httpx.MockTransport(transport))
+
+    def factory(**kwargs):
+        session, agent = hotline.create_session(**kwargs)
+        agents.append(agent)
+        return session, agent
+
+    async def question(_, text, trigger):
+        turn = 2 * len(replies) + 1
+        tool, args = "suche", {"nachname": "Müller", "vorname": "Kim"}
+        if text == "Müller, Kim":
+            args = {"nachname": "Kim", "vorname": "Müller"}
+        if text == "1987":
+            tool, args = "verifiziere", {"geburtsjahr": 1987}
+        rt = agents[0].realtime_llm_session
+        await rt.on_response_begin(turn)
+        await rt.on_tool_call(str(turn), tool, args, turn)
+        await rt.on_response_end(turn)
+
+    async def result(_, call_id, body):
+        replies.append(json.loads(body))
+        turn = int(call_id) + 1
+        rt = agents[0].realtime_llm_session
+        await rt.on_response_begin(turn)
+        await rt.on_text_fragment("Testantwort", turn)
+        await rt.on_response_end(turn)
+
+    monkeypatch.setattr(DeepslateSession, "send_text", question)
+    monkeypatch.setattr(DeepslateSession, "send_tool_response", result)
+    origin = "https://hotline.example"
+    headers = {"origin": origin}
+    code = secrets.token_urlsafe(24)
+    monkeypatch.setenv("SPREEAIR_PUBLIC_HOST", "hotline.example")
+    monkeypatch.setenv("SPREEAIR_CODE_SHA256", hashlib.sha256(code.encode()).hexdigest())
+    with TestClient(make_app(bridge, factory), base_url=origin, follow_redirects=False) as http:
+        assert http.post("/live/login", headers=headers, data={"code": code}).status_code == 303
+        with http.websocket_connect("wss://hotline.example/live/api/chat", headers=headers) as ws:
+            assert ws.receive_json()["type"] == "ready"
+            for at, text, expected in [
+                (100, "Müller, Kim", "suche_pausiert"), (111, "Bitte erneut prüfen", "suche_pausiert"),
+                (112, "Jetzt bitte", "geburtsjahr_noetig"), (113, "1987", "ok"),
+            ]:
+                clock.return_value = at
+                ws.send_json({"text": text, "replyTo": ""})
+                for _ in range(20):
+                    event = ws.receive_json()
+                    if event["type"] == "tool":
+                        assert "outcome" not in event and "P-" not in str(event)
+                    if event.get("role") == "assistant":
+                        break
+                assert event.get("role") == "assistant"
+                assert replies[-1]["status"] == expected
+                if expected != "ok":
+                    assert set(replies[-1]) == {"status", "hinweis"}
+                if at < 112:
+                    assert searches == ["Müller", "Mueller"]
+            assert replies[-1]["passagier"]["ziel"] == "MUC"
+            assert searches == ["Müller", "Mueller", "Mueller"]
