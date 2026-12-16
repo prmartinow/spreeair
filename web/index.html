@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f5f1">
+  <title>SpreeAir · Strike day at BER</title>
+  <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/style.css">
+  <script type="module" src="/assets/app.js"></script>
+</head>
+<body>
+  <svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4M9 22h6"/></symbol>
+    <symbol id="stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></symbol>
+    <symbol id="speaker" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/></symbol>
+    <symbol id="muted" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 9l6 6m-6 0 6-6"/></symbol>
+    <symbol id="reset" viewBox="0 0 24 24"><path d="M4 10a8.3 8.3 0 1 1 1 7M4 4v6h6"/></symbol>
+    <symbol id="send" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></symbol>
+    <symbol id="select" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="plane" viewBox="0 0 24 24"><path d="m3 11-2-4h2l4 3h4L7 1h3l6 9h5a2 2 0 0 1 0 4h-5l-6 9H7l4-9H7l-4 3H1l2-4z" stroke="none" fill="currentColor"/></symbol>
+    <symbol id="headset" viewBox="0 0 24 24"><path d="M3 15v-3a9 9 0 0 1 18 0v3M21 16c0 4-2 5-6 5"/><rect x="3" y="12" width="4" height="6" rx="2"/><rect x="17" y="12" width="4" height="6" rx="2"/></symbol>
+  </svg>
+  <header><nav>
+    <div class="brand"><img src="/assets/mark.svg" alt="">SpreeAir</div>
+    <span class="lab">Hotline simulator</span>
+    <button id="restart"><svg><use href="#reset"/></svg>New call</button>
+  </nav></header>
+  <main>
+    <div class="intro">
+      <div>
+        <div class="eyebrow"><i></i>GROUND STAFF STRIKE</div>
+        <h1>Strike day at BER</h1>
+      </div>
+      <label class="picker">Scenario
+        <span><select id="scenario">
+          <option value="standard">Standard rebooking</option>
+          <option value="rail_only">Rail only</option>
+          <option value="seat_lost">Last seat taken</option>
+          <option value="reply_lost">Lost confirmation</option>
+          <option value="pending">Unresolved change</option>
+          <option value="desk_busy">Service desk busy</option>
+        </select><svg><use href="#select"/></svg></span>
+      </label>
+    </div>
+    <div class="grid">
+      <section class="line" aria-label="Conversation">
+        <div class="agent">
+          <div class="headphones"><svg><use href="#headset"/></svg></div>
+          <div><h2>Passenger hotline</h2><span id="status" role="status">Connecting…</span></div>
+          <canvas id="wave" aria-hidden="true"></canvas>
+          <button id="sound" aria-label="Mute voice" aria-pressed="true" title="Mute voice"><svg><use href="#speaker"/></svg></button>
+        </div>
+        <div class="stream" id="transcript" role="log" aria-label="Call transcript"></div>
+        <div class="actions">
+          <div id="fault" role="alert"></div>
+          <div id="quick" aria-label="Suggested replies"></div>
+          <form id="form">
+            <div class="composer">
+              <input id="message" aria-label="Your reply" maxlength="850" placeholder="Type a reply…" autocomplete="off">
+              <button id="sendMessage" aria-label="Send reply"><svg><use href="#send"/></svg></button>
+            </div>
+            <button type="button" id="talk"><svg><use href="#mic"/></svg><span>Talk</span></button>
+          </form>
+          <p id="hint">Tap Talk to speak. Pause to send your reply.</p>
+        </div>
+      </section>
+      <aside>
+        <section class="ticket" aria-label="Sample passenger booking">
+          <div class="route">
+            <div class="row"><strong class="small">YOUR DEMO BOOKING</strong><span>16 DEC 2026</span></div>
+            <div class="codes"><div>BER<small>Berlin</small></div>
+              <div class="path"><svg><use href="#plane"/></svg></div>
+              <div>MUC<small>Munich</small></div></div>
+            <div class="row info"><span>SP 112&nbsp; · &nbsp;2 travellers</span><strong>Cancelled</strong></div>
+          </div>
+          <div class="stub"><div><strong>Booking code</strong><small>Say each digit separately</small></div>
+            <button id="code" title="Send booking code" aria-label="Send booking code 4826">4826</button>
+          </div>
+        </section>
+        <section class="record">
+          <div class="row"><h2>Airline record</h2><div id="state"></div></div>
+          <div id="result" aria-live="polite"></div><ol id="events"></ol>
+        </section>
+      </aside>
+    </div>
+    <footer><span>SpreeAir &nbsp; / &nbsp; BER</span>Simulated bookings only · All times local</footer>
+  </main>
+</body>
+</html>
