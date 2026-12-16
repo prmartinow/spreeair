@@ -1,10 +1,10 @@
 """Private competition hotline. Deploy separately from the offline rehearsal."""
 
-import asyncio
 import logging
 import os
-from contextlib import suppress
 from collections import deque
+from contextlib import suppress
+from hashlib import sha256
 from pathlib import Path
 from time import monotonic
 
@@ -13,8 +13,9 @@ from fastapi.responses import FileResponse, RedirectResponse, Response
 
 from starlette.websockets import WebSocketDisconnect, WebSocketState
 
-from .access import LOGIN, _allow, configured_gate
+from .access import LOGIN, configured_gate
 
+STARTS_PER_MINUTE = 3
 WEB = Path(__file__).resolve().parents[1] / "web"
 ASSETS = {"live.js", "live.css", "processor.js", "style.css", "mark.svg", "dm-sans.woff2"}
 ENTRY = LOGIN.replace("Private rehearsal", "Anruf").replace(
@@ -42,11 +43,26 @@ def create_app():
     return make_app(bridge, create_session, writable=writable)
 
 
+def _login_fingerprint(gate, headers, expiry):
+    # Match the gate's authenticated cookie, even when a parent path sends the
+    # same cookie name. Keep only a digest in the rolling call history.
+    for header in headers.getlist("cookie"):
+        for pair in header.split(";"):
+            name, _, token = pair.strip().partition("=")
+            if name == gate.cookie and gate.sessions.get(token) == expiry:
+                return sha256(token.encode()).digest()
+    return None
+
+
 def make_app(run, factory, *, writable=False):
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, redirect_slashes=False)
     gate = configured_gate(mount="/live", template=ENTRY)
-    active = asyncio.Lock()
-    calls = deque()
+    configured = os.getenv("SPREEAIR_MAX_CALLS", "5")
+    if configured not in {"1", "2", "3", "4", "5"}:
+        raise RuntimeError("SPREEAIR_MAX_CALLS must be an integer from 1 to 5")
+    capacity = int(configured)
+    active = 0
+    starts = deque()
     app.middleware("http")(gate)
 
     @app.middleware("http")
@@ -77,6 +93,7 @@ def make_app(run, factory, *, writable=False):
 
     @app.websocket("/live/api/live")
     async def voice(socket: WebSocket):
+        nonlocal active
         # Starlette's HTTP middleware does not run on a WebSocket handshake.
         expiry = gate.session_expiry(socket.headers)
         if (socket.scope["scheme"] != "wss" or socket.headers.getlist("host") != [gate.host]
@@ -85,13 +102,34 @@ def make_app(run, factory, *, writable=False):
             await socket.close(code=1008)
             return
         await socket.accept()
-        if active.locked() or not _allow(calls, 6):
-            await socket.send_json({"type": "error", "message":
-                                    "Die Leitung ist belegt. Bitte gleich erneut versuchen."})
+        now = monotonic()
+        login = _login_fingerprint(gate, socket.headers, expiry)
+        if login is None or expiry <= now:
+            await socket.close(code=1008)
+            return
+
+        # On the single worker's event loop, check and reserve without awaiting.
+        # Only admitted calls consume a start. A busy caller never waits in a queue.
+        while starts and starts[0][0] <= now - 60:
+            starts.popleft()
+        if active >= capacity:
+            error = "Alle Leitungen sind belegt. Bitte gleich erneut versuchen."
+        elif (len(starts) >= STARTS_PER_MINUTE * capacity
+              or sum(key == login for _, key in starts) >= STARTS_PER_MINUTE):
+            error = "Zu viele Anrufe. Bitte in einer Minute erneut versuchen."
+        else:
+            error = None
+        if error:
+            await socket.send_json({"type": "error", "message": error})
             await socket.close(code=1013)
             return
-        async with active:
-            await run(socket, factory, allow_writes=writable, limit=min(270, expiry - monotonic()))
+
+        starts.append((now, login))
+        active += 1
+        try:
+            await run(socket, factory, allow_writes=writable, limit=min(270, expiry - now))
+        finally:
+            active -= 1
         if (socket.client_state == WebSocketState.CONNECTED
                 and socket.application_state == WebSocketState.CONNECTED):
             with suppress(WebSocketDisconnect):

@@ -2,12 +2,13 @@
 import asyncio
 import hashlib
 import secrets
+from contextlib import ExitStack
 
 import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from spreeair import access
+from spreeair import access, live_app
 from spreeair.live_app import make_app
 
 HOST = "hotline.example"
@@ -16,7 +17,11 @@ SOCKET = "wss://" + HOST + "/live/api/live"
 
 
 @pytest.fixture
-def client(monkeypatch):
+def client(monkeypatch, request):
+    if hasattr(request, "param"):
+        monkeypatch.setenv("SPREEAIR_MAX_CALLS", str(request.param))
+    else:
+        monkeypatch.delenv("SPREEAIR_MAX_CALLS", raising=False)
     code = secrets.token_urlsafe(24)
     monkeypatch.setenv("SPREEAIR_PUBLIC_HOST", HOST)
     monkeypatch.setenv("SPREEAIR_CODE_SHA256", hashlib.sha256(code.encode()).hexdigest())
@@ -24,9 +29,17 @@ def client(monkeypatch):
     async def simulated(ws, factory, *, allow_writes, limit):
         assert not allow_writes and 0 < limit <= 270
         await ws.send_json({"type": "ready"})
-        msg = await ws.receive()
-        if msg.get("bytes") == b"closed":
-            await ws.close()
+        while True:
+            msg = await ws.receive()
+            if msg["type"] == "websocket.disconnect":
+                return
+            data = msg["bytes"]
+            if data == b"closed":
+                await ws.close()
+                return
+            if data == b"fail":
+                raise RuntimeError("simulated bridge failure")
+            await ws.send_bytes(data)
 
     app = make_app(simulated, None)
     with TestClient(app, base_url=ORIGIN, follow_redirects=False) as http:
@@ -119,16 +132,101 @@ def test_socket_handshake_rejects_bad_origin_cookie_host_and_scheme(client):
                 pytest.fail("invalid socket opened")
 
 
-def test_only_one_call_at_a_time(client):
+def rejected(http, headers, reason):
+    with http.websocket_connect(SOCKET, headers=headers) as ws:
+        message = ws.receive_json()
+        assert message["type"] == "error" and reason in message["message"]
+        with pytest.raises(WebSocketDisconnect) as closed:
+            ws.receive_json()
+        assert closed.value.code == 1013
+
+
+def test_five_independent_callers_and_immediate_slot_reuse(client):
     http, _ = client
-    headers = login(client)
-    with http.websocket_connect(SOCKET, headers=headers) as a:
-        assert a.receive_json()["type"] == "ready"
-        with http.websocket_connect(SOCKET, headers=headers) as b:
-            assert b.receive_json()["type"] == "error"
-        a.send_bytes(bytes(640))
-        with pytest.raises(WebSocketDisconnect):
-            a.receive_json()
+    # Six separate logins share a single ASGI worker, just as on the hotline.
+    callers = [login(client) for _ in range(6)]
+    assert len({headers["cookie"] for headers in callers}) == 6
+    with ExitStack() as stack:
+        ongoing = [
+            stack.enter_context(http.websocket_connect(SOCKET, headers=headers))
+            for headers in callers[:4]
+        ]
+        with http.websocket_connect(SOCKET, headers=callers[4]) as fifth:
+            for index, ws in enumerate([*ongoing, fifth]):
+                assert ws.receive_json()["type"] == "ready"
+                ws.send_bytes(bytes([index]) * 640)
+            # Back-to-back overflow retries cannot consume the sixth caller's quota.
+            for _ in range(3):
+                rejected(http, callers[5], "belegt")
+            for index, ws in enumerate([*ongoing, fifth]):
+                assert ws.receive_bytes() == bytes([index]) * 640
+        with http.websocket_connect(SOCKET, headers=callers[5]) as replacement:
+            assert replacement.receive_json()["type"] == "ready"
+            ongoing[0].send_bytes(b"still connected")
+            assert ongoing[0].receive_bytes() == b"still connected"
+
+
+@pytest.mark.parametrize("client", [1], indirect=True)
+def test_one_slot_released_after_bridge_failure(client):
+    http, _ = client
+    first, second = login(client), login(client)
+    with pytest.raises(RuntimeError, match="simulated bridge failure"):
+        with http.websocket_connect(SOCKET, headers=first) as ws:
+            assert ws.receive_json()["type"] == "ready"
+            rejected(http, second, "belegt")
+            ws.send_bytes(b"fail")
+            ws.receive()
+    with http.websocket_connect(SOCKET, headers=second) as ws:
+        assert ws.receive_json()["type"] == "ready"
+
+
+@pytest.mark.parametrize("client", [2], indirect=True)
+def test_rolling_limit_per_login_and_global(client, monkeypatch):
+    http, _ = client
+    first, second, third = [login(client) for _ in range(3)]
+    now = live_app.monotonic()
+    monkeypatch.setattr(live_app, "monotonic", lambda: now)
+    for headers in (first, second):
+        for _ in range(3):
+            with http.websocket_connect(SOCKET, headers=headers) as ws:
+                assert ws.receive_json()["type"] == "ready"
+        # Additional unrelated cookies, including the parent path's stale
+        # cookie, must not give an authenticated login a new quota.
+        cookie = headers["cookie"] + "; __Secure-spreeair=old; unrelated=1"
+        rejected(http, headers | {"cookie": cookie}, "Minute")
+    now += 59
+    rejected(http, third, "Minute")
+    now += 1
+    for headers in (first, third):
+        with http.websocket_connect(SOCKET, headers=headers) as ws:
+            assert ws.receive_json()["type"] == "ready"
+
+
+def test_expired_login_rejected_even_with_recent_call_history(client, monkeypatch):
+    http, _ = client
+    old = login(client)
+    with http.websocket_connect(SOCKET, headers=old) as ws:
+        assert ws.receive_json()["type"] == "ready"
+    now = live_app.monotonic() + access.LIFETIME
+    monkeypatch.setattr(access, "monotonic", lambda: now)
+    monkeypatch.setattr(live_app, "monotonic", lambda: now)
+    with pytest.raises(WebSocketDisconnect) as expired:
+        with http.websocket_connect(SOCKET, headers=old):
+            pytest.fail("stale login accepted")
+    assert expired.value.code == 1008
+    fresh = login(client)
+    mixed = fresh | {"cookie": old["cookie"] + "; " + fresh["cookie"]}
+    with http.websocket_connect(SOCKET, headers=mixed) as ws:
+        assert ws.receive_json()["type"] == "ready"
+
+
+@pytest.mark.parametrize("limit", ["", "-1", "0", "6", "5.5", "all"])
+def test_invalid_call_capacity_fails_at_startup(monkeypatch, limit):
+    monkeypatch.setenv("SPREEAIR_PUBLIC_HOST", HOST)
+    monkeypatch.setenv("SPREEAIR_CODE_SHA256", hashlib.sha256(b"test").hexdigest())
+    monkeypatch.setenv("SPREEAIR_MAX_CALLS", limit)
+    with pytest.raises(RuntimeError, match="SPREEAIR_MAX_CALLS"):
+        make_app(None, None)
 
 
 def test_audio_frames_and_interruption():
