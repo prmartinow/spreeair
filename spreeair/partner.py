@@ -633,11 +633,15 @@ class Partner:
         ):
             return {}
         if action == "lounge":
-            # The partner manual omits the response schema. Require tangible evidence.
-            for field in ("loungeId", "loungePassId", "loungeCode", "zugangscode", "gutscheinId"):
-                if isinstance(data.get(field), str) and data[field].strip():
-                    return {field: data[field]}
-            return {}
+            # Observed live, undocumented: {"gutscheinId": "L-7", "lounge": "SpreeAir Lounge am BER",
+            # "passagierId": ...}. The passenger record does not change, so the code is the only evidence.
+            code = data.get("gutscheinId")
+            if not (isinstance(code, str) and code.strip()):
+                return {}
+            receipt = {"gutscheinId": code}
+            if isinstance(data.get("lounge"), str) and data["lounge"].strip():
+                receipt["lounge"] = data["lounge"]
+            return receipt
         if action == "hotel":
             keys = ("gutscheinId", "hotel")
         elif action == "bahn-gutschein":

@@ -49,7 +49,7 @@ class TestWildcard(IsolatedAsyncioTestCase):
         if v3:
             self.rules = V3
         self.reserved = {}
-        self.lounge_receipt = {"loungeId": "L-1"}
+        self.lounge_receipt = {"gutscheinId": "L-1", "lounge": "SpreeAir Lounge am BER"}
         self.person = {
             "id": "P-1", "vorname": "Kim", "nachname": "Test", "geburtsjahr": 1988,
             "wohnort": "Berlin", "ziel": destination, "ursprungsflug": "SPR 10",
@@ -258,7 +258,8 @@ class TestWildcard(IsolatedAsyncioTestCase):
         token = (await self.api.vorbereiten("lounge"))["vorschlag_id"]
         assert not self.posts
         result = await self.api.bestaetigen(token, True)
-        assert result["status"] == "erfolg" and result["beleg"]["loungeId"] == "L-1"
+        assert result["status"] == "erfolg"
+        assert result["beleg"] == {"gutscheinId": "L-1", "lounge": "SpreeAir Lounge am BER"}
         assert (await self.api.bestaetigen(token, True))["status"] == "fehler"
         assert self.posts == [("lounge", {"passagierId": "P-1"})]
 

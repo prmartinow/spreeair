@@ -31,7 +31,7 @@ Use the current airline state for each decision. During a call, the adapter fetc
 | Frankfurt cancellations | The dated notice suppresses same-day FRA departures even if an old inventory row is still marked OK. Check tomorrow separately. Warn about affected connections without promising onward travel. |
 | Last seats protected | The list omits the reservation count. For v3, read the flight details and subtract the protected count for ordinary passengers. Only the verified ANSCHLUSS and UMNR statuses qualify. GOLD alone confers no seat priority. |
 | Exhausted hotel quota | Decline a hotel under v3. Check the first flight tomorrow and domestic rail eligibility. Offer a callback if overnight help is still needed. |
-| GOLD lounge access | Check current GOLD status, ask separately and require evidence of a pass. The partner manual omits the lounge response schema. Missing evidence leaves the result unconfirmed. |
+| GOLD lounge access | Check current GOLD status, ask separately and require evidence of a pass. The partner manual omits `POST /lounge`. With body `{"passagierId"}` it returns `gutscheinId` (for example `L-7`) and the lounge name. The passenger record does not change, so a missing `gutscheinId` leaves the result unconfirmed. |
 
 Run `.venv/bin/python -m pytest -q tests/test_wildcard.py tests/test_wildcard_voice.py` with the test dependencies installed. These tests use synthetic inventory and simulated submissions. They consume no voice credits and never change competition records.
 

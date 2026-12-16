@@ -78,7 +78,7 @@ class TestWildcardVoice(IsolatedAsyncioTestCase):
         assert (await self.ask(QUESTION, "Ja, aber was kostet das?"))["status"] == "fehler"
         self.partner.bestaetigen.assert_not_awaited()
         self.partner.bestaetigen.return_value = {
-            "status": "erfolg", "aktion": "lounge", "beleg": {"loungeId": "L-1"},
+            "status": "erfolg", "aktion": "lounge", "beleg": {"gutscheinId": "L-1", "lounge": "SpreeAir Lounge am BER"},
         }
         assert (await self.ask(QUESTION, "Ja, bitte."))["status"] == "erfolg"
         self.partner.bestaetigen.assert_awaited_once_with("internal", True, still_confirmed=ANY)
