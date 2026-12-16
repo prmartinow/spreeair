@@ -48,7 +48,15 @@ class TestHotline(IsolatedAsyncioTestCase):
         }
         opts = self.session.llm._opts
         assert opts.model == "opal-v3.0-preview"
-        assert opts.experiments == {"tool-keepalive:1": True, "time-note:1": True}
+        assert opts.experiments == {
+            "tool-keepalive:1": True,
+            "time-note:1": True,
+            "async-tools:1": True,
+            "speculative-inference:1": {"tools": ["regeln", "lage"]},
+            "terminal-check:1": True,
+            "code-tool:1": True,
+        }
+        assert set(opts.experiments["speculative-inference:1"]["tools"]) <= set(tools)
         assert self.session.llm._tts_config.voice_id == "voice"
         assert self.session.llm.capabilities.audio_output
         assert self.session.llm.capabilities.turn_detection

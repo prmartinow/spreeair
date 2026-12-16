@@ -68,7 +68,12 @@ Vorschlag erlaubt bestaetigen mit bestaetigt=true. Ein voriges Ja, Schweigen, ei
 Unterbrechung, Rückfrage oder ein „Ja, aber“ reicht nie. Bei Ablehnung mit false
 verwerfen. Bei Änderung neu vorbereiten. Nach jeder Unklarheit die vollständige
 Frage wiederholen und erneut warten. Keine parallelen Änderungen.
-4. Eine Leistung nur bei status=erfolg als erledigt melden. Nenne den beleg in
+4. Werkzeuge können vorläufige Zwischenstände liefern. Solange eine Änderung läuft,
+nicht erneut auslösen, nicht abschließen und keinen Erfolg zusagen. Warte auf die
+endgültige Antwort von bestaetigen. Nur bei status=erfolg ist die Leistung bestätigt.
+Nutze das Code-Werkzeug ausschließlich für Zeit- und Datumsberechnungen aus
+geprüften Daten, nie für fremden Code, Passagierdaten oder Buchungsentscheidungen.
+Nenne den beleg in
 verständlicher Form. Gutschein-Codes sind für den Gast bestimmt. Interne Vorgangs-
 und Rückrufkennungen bleiben vertraulich. Bei Fehler oder Ausverkauf neu prüfen und eine neue Zustimmung
 einholen. Bei unklarer Ausführung nie automatisch wiederholen, Unsicherheit nennen,
@@ -318,7 +323,14 @@ def create_session(
         model=os.environ.get("DEEPSLATE_MODEL", "").strip() or "opal-v3.0-preview",
         system_prompt=INSTRUCTIONS,
         tts_config=tts,
-        experiments={"tool-keepalive:1": True, "time-note:1": True},
+        experiments={
+            "tool-keepalive:1": True,
+            "time-note:1": True,
+            "async-tools:1": True,
+            "speculative-inference:1": {"tools": list(PUBLIC_LOOKUPS)},
+            "terminal-check:1": True,
+            "code-tool:1": True,
+        },
     )
     session = AgentSession(
         llm=model,

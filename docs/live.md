@@ -17,6 +17,17 @@ The agent uses the team's partner API. It can read the strike rules, announcemen
 
 The transcript checks complement the model's interpretation. They cannot guarantee accurate speech recognition. Duplicate suppression is per call. After a disconnect, check the airline record before making another request.
 
+## Opal experiments
+
+The session enables tool keepalive and time notes alongside four server experiments.
+
+- `async-tools:1` lets Opal continue speaking while a tool runs. A pending result is never a receipt. The server serializes passenger operations, rechecks consent before submission and emits the dashboard confirmation only after verified success.
+- `speculative-inference:1` can start `regeln` and `lage` during a pause. Neither public lookup changes the caller's identity or proposal. All passenger and action tools wait for a normal invocation.
+- `terminal-check:1` checks terminal tools when available. This hotline records callbacks and leaves hangup to the caller. It has no transfer or end-call tool.
+- `code-tool:1` enables the provider's JavaScript tool. The prompt limits it to date and time calculations. The backend still checks eligibility and executes all airline requests.
+
+Check provider acceptance with a text-only session after changing the settings. Session initialization verifies the configuration, while individual tool behavior needs separate tests.
+
 ## Host the service
 
 Build a reviewed commit with `bash deploy/build-live.sh HEAD`. The container uses one worker on port 8080. Place it behind a trusted HTTPS proxy with WebSocket support and an idle timeout longer than the 270-second call limit. Forward Host, Origin, cookie and scheme. Strip only the public prefix and keep `/live/` in the upstream request. Disable direct ingress and request-body logging. Keep the offline simulator separately deployed.
