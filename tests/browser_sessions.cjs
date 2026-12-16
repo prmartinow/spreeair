@@ -59,9 +59,102 @@ async function languages(browser) {
     `--host-resolver-rules=MAP hotline.test 127.0.0.1:${port}, MAP * ~NOTFOUND`,
   ]});
   try {
-    assert.equal(process.argv[3], "language");
-    await languages(browser);
+    if (process.argv[3] === "language") await languages(browser);
+    else await simultaneous(browser, process.argv[3]);
   } finally {
     await browser.close();
   }
 })().catch(err => { console.error(err); process.exitCode = 1; });
+
+
+async function caller(browser, chat) {
+  const page = await browser.newPage({viewport: {width: 360, height: 800}});
+  await page.addInitScript(() => {
+    window.played = 0;
+    const play = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (...args) {
+      window.played++;
+      return play.apply(this, args);
+    };
+    navigator.mediaDevices.getUserMedia = async () => {
+      const ctx = new AudioContext({sampleRate: 16000});
+      const stream = ctx.createMediaStreamDestination();
+      const mic = window.mic = ctx.createConstantSource();
+      mic.offset.value = 0;
+      mic.connect(stream);
+      mic.start();
+      return stream.stream;
+    };
+  });
+  await signIn(page, "en");
+  await page.check("#consent");
+  await page.click(chat ? "#chat" : "#start");
+  await page.waitForSelector(chat ? "#chatInput:enabled" : "#mute:enabled");
+  const history = () => page.innerText("#transcript");
+  const hear = async reply => {
+    try {
+      await page.locator("#transcript").getByText(reply, {exact: true}).first().waitFor();
+    } catch (error) {
+      console.error("Expected", reply, "received", await history(), await page.innerText("#fault"));
+      throw error;
+    }
+  };
+  const say = async text => {
+    if (chat) {
+      await page.fill("#chatInput", text);
+      await page.click("#sendChat");
+    } else {
+      const inputs = ["Klara Müller", "1971", "Leipzig", "Bremen", "Train please", "Yes, please", "SPR 21"];
+      const marker = inputs.indexOf(text) + 1;
+      assert(marker);
+      await page.evaluate(n => { mic.offset.value = n / 16; }, marker);
+    }
+  };
+  const turn = async (input, response) => {
+    await say(input);
+    await hear(response);
+    await page.waitForTimeout(300);
+  };
+  return {page, say, hear, turn, history};
+}
+
+async function simultaneous(browser, scenario) {
+  const a = await caller(browser, false);
+  const b = await caller(browser, scenario !== "voices");
+  const both = (fn) => Promise.all([fn(a), fn(b)]);
+  await both(c => c.turn("Klara Müller", "Birth year?"));
+  await both(c => c.turn("1971", "Your town?"));
+  await both(async c => assert.doesNotMatch(await c.history(), /Leipzig|Bremen|SPR 21|P-[12]/));
+  if (scenario === "tie") {
+    await both(c => c.turn("Leipzig", "Original flight?"));
+    await both(c => c.turn("SPR 21", "Human review available"));
+    await both(async c => assert.doesNotMatch(await c.history(), /Verified passenger|B-\d/));
+    return;
+  }
+  await b.turn(scenario === "pending" ? "Leipzig" : "Bremen", "Verified passenger");
+  assert.doesNotMatch(await a.history(), /Verified passenger|Bremen/);
+  await a.turn("Leipzig", "Verified passenger");
+  const question = "Shall I issue a train voucher to Munich instead of a flight?";
+  await both(c => c.turn("Train please", question));
+  await a.say("Yes, please");
+  if (scenario === "pending") {
+    await a.page.locator("#transcript").getByText(/Processing/).first().waitFor();
+    await b.say("Yes, please");
+    await b.page.locator("#transcript").getByText(/Decision on offer/).first().waitFor();
+    await a.page.click("#hangup");
+    await b.hear("Human review available");
+    const again = await caller(browser, false);
+    await again.turn("Klara Müller", "Birth year?");
+    await again.turn("1971", "Your town?");
+    await again.turn("Leipzig", "Verified passenger");
+    await again.turn("Train please", "Human review available");
+    assert.doesNotMatch(await again.history(), /B-\d|Shall I issue/);
+    return;
+  }
+  await b.say("Yes, please");
+  await Promise.all([a.hear("B-101"), b.hear("B-202")]);
+  assert.doesNotMatch(await a.history(), /Bremen|B-202|P-2/);
+  assert.doesNotMatch(await b.history(), /Leipzig|B-101|P-1/);
+  assert(await a.page.evaluate(() => played > 0));
+  assert.equal(await b.page.evaluate(() => played > 0), scenario === "voices");
+}

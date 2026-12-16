@@ -11,8 +11,8 @@ import httpx
 from spreeair.partner import BookingCoordinator, Partner
 
 
-class TestPartner(IsolatedAsyncioTestCase):
-    async def asyncSetUp(self):
+class MockAirline:
+    def reset_airline(self):
         self.person = {
             "id": "P-1", "vorname": "Klara", "nachname": "Müller", "geburtsjahr": 1971,
             "wohnort": "Leipzig", "ziel": "MUC", "ursprungsflug": "SPR 21",
@@ -38,15 +38,6 @@ class TestPartner(IsolatedAsyncioTestCase):
             "bahn-gutschein": {"gutscheinId": "B-2", "ziel": "MUC"},
             "rueckruf": {"rueckrufId": "R-2"},
         }
-        self.api = self.make_api(allow_writes=True)
-
-    def make_api(self, *, handler=None, **kwargs):
-        api = Partner(
-            "test-placeholder", transport=httpx.MockTransport(handler or self.airline),
-            today=kwargs.pop("today", date(2026, 12, 16)), **kwargs,
-        )
-        self.addAsyncCleanup(api.aclose)
-        return api
 
     def airline(self, request):
         assert request.headers["X-SpreeAir-Key"] == "test-placeholder"
@@ -80,6 +71,20 @@ class TestPartner(IsolatedAsyncioTestCase):
         else:
             raise AssertionError(path)
         return httpx.Response(200, json=data, headers=self.headers)
+
+
+class TestPartner(IsolatedAsyncioTestCase, MockAirline):
+    async def asyncSetUp(self):
+        self.reset_airline()
+        self.api = self.make_api(allow_writes=True)
+
+    def make_api(self, *, handler=None, **kwargs):
+        api = Partner(
+            "test-placeholder", transport=httpx.MockTransport(handler or self.airline),
+            today=kwargs.pop("today", date(2026, 12, 16)), **kwargs,
+        )
+        self.addAsyncCleanup(api.aclose)
+        return api
 
     async def verify(self, api=None):
         api = api or self.api
