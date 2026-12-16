@@ -5,7 +5,7 @@ const path = require("node:path");
 
 const server = require("node:http").createServer((req, res) => {
   const file = req.url === "/demo/live" ? "live.html" : req.url.slice("/demo/assets/".length);
-  const files = ["live.html", "live.js", "live.css", "style.css", "dm-sans.woff2", "mark.svg", "processor.js"];
+  const files = ["live.html", "language.js", "live.js", "live.css", "style.css", "dm-sans.woff2", "mark.svg", "processor.js"];
   if (!files.includes(file)) return res.writeHead(404).end();
   const types = {html:"text/html", css:"text/css", js:"text/javascript", svg:"image/svg+xml", woff2:"font/woff2"};
   res.writeHead(200, {
@@ -62,6 +62,15 @@ async function exercise(browser) {
     await page.check("#consent");
     await page.click("#start");
   };
+  const language = value => page.selectOption("#language", value);
+  await language("en");
+  assert.equal(await page.locator("html").getAttribute("lang"), "en");
+  assert.equal(await page.textContent("h1"), "Rebooking hotline");
+  assert.match(await page.textContent("#privacy"), /processes and stores/);
+  assert.equal(await page.getAttribute("#chatInput", "aria-label"), "Message");
+  await page.reload();
+  assert.equal(await page.inputValue("#language"), "en");
+  await language("de");
   assert(await page.isDisabled("#start"));
   assert.equal(await page.evaluate(() => tracks.length), 0);
   assert.equal(calls.length, 0);
@@ -78,7 +87,13 @@ async function exercise(browser) {
   assert(first.frames.some(frame => frame.some(byte => byte !== 0)));
   assert.match(await page.textContent("#mode"), /Nur Auskunft/);
   await page.click("#mute");
+  await language("en");
+  assert.equal(await page.textContent("#mute span"), "Unmute");
+  assert.match(await page.textContent("#mode"), /Information only/);
   assert.equal(await page.evaluate(() => tracks[0].enabled), false);
+  assert.equal(calls.length, 1);
+  assert(!first.closed);
+  await language("de");
   await page.waitForTimeout(60);
   const count = first.frames.length;
   await page.waitForTimeout(150);
@@ -98,6 +113,11 @@ async function exercise(browser) {
   assert.deepEqual(await page.locator(".tool").allTextContents(), ["Freie Ersatzflüge", "Namenssuche · Fehler"]);
   assert.equal(await page.locator(".tool.pending, .tool.verified").count(), 0);
   assert.equal(await page.locator("#transcript b").count(), 0);
+  await language("en");
+  assert.equal(await page.textContent(".you .name"), "You");
+  assert.equal(await page.textContent(".you p"), "Mein Flug wurde gestrichen.");
+  assert.deepEqual(await page.locator(".tool").allTextContents(), ["Alternative flights", "Name search · Error"]);
+  await language("de");
   assert.match(await page.textContent("#status"), /Moment/);
   const packet = Buffer.alloc(44100);
   packet.writeInt16LE(-8192);
@@ -146,7 +166,11 @@ async function exercise(browser) {
   confirm("success", "lounge");
   await page.locator(".verified").nth(4).waitFor();
   assert.equal(await page.locator(".verified").last().textContent(), "✓ Lounge-Zugang bestätigt");
+  await language("en");
+  assert.equal(await page.locator(".verified").last().textContent(), "✓ Lounge access confirmed");
   assert.equal(await page.locator(".tool").count(), 8);
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await language("de");
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   calls[1].ws.send(Buffer.alloc(4800));
   send({type:"end"});
@@ -190,12 +214,23 @@ async function exercise(browser) {
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   assert.equal(await page.evaluate(() => tracks.length), before);
   await page.fill("#chatInput", "Welche Flüge gibt es?");
+  await language("en");
+  assert.equal(await page.inputValue("#chatInput"), "Welche Flüge gibt es?");
+  assert.equal(await page.textContent("#hangup span"), "End chat");
+  assert.equal(await page.textContent("#status"), "Chat active");
+  assert(await page.isChecked("#consent"));
+  assert(!chat.closed);
+  assert.equal(calls.length, 4);
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.click("#sendChat");
   await wait(() => chat.frames.length === 2);
   assert.deepEqual(JSON.parse(chat.frames[1]), {text:"Welche Flüge gibt es?", replyTo:"answer"});
   assert(await page.isDisabled("#sendChat"));
   await page.click("#hangup");
   await wait(() => chat.closed);
+  assert.equal(await page.textContent("#status"), "Chat ended");
+  await language("de");
+  assert.equal(await page.textContent("#status"), "Chat beendet");
   assert(await page.isHidden("#chatForm"));
   assert(await page.isDisabled("#chat"));
   assert.equal(await page.evaluate(() => tracks.length), before);

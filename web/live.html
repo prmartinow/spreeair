@@ -4,46 +4,51 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f4f4f0">
-  <title>SpreeAir · Umbuchungs-Hotline</title>
+  <title data-en="SpreeAir · Rebooking hotline">SpreeAir · Umbuchungs-Hotline</title>
   <link rel="icon" href="./assets/mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./assets/style.css">
   <link rel="stylesheet" href="./assets/live.css">
+  <script defer src="./assets/language.js"></script>
   <script type="module" src="./assets/live.js"></script>
 </head>
 <body>
   <header><nav>
     <div class="brand"><img src="./assets/mark.svg" alt="">SpreeAir</div>
-    <span class="lab">Passagierservice</span>
+    <span class="lab" data-en="Passenger service">Passagierservice</span>
     <span class="airport"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11 1 7h2l4 3h4L7 1h3l6 9h5a2 2 0 0 1 0 4h-5l-6 9H7l4-9H7l-4 3H1l2-4Z" fill="currentColor" stroke="none"/></svg>BER</span>
+    <select id="language" aria-label="Sprache" data-aria="Language" autocomplete="off">
+      <option lang="de" value="de">Deutsch</option>
+      <option lang="en" value="en">English</option>
+    </select>
   </nav></header>
   <main>
     <div class="intro">
       <div>
-        <div class="eyebrow"><i></i>STREIK AM BER</div>
-        <h1>Umbuchungs-Hotline</h1>
+        <div class="eyebrow"><i></i><span data-en="STRIKE AT BER">STREIK AM BER</span></div>
+        <h1 data-en="Rebooking hotline">Umbuchungs-Hotline</h1>
       </div>
-      <span class="demo">Live · SpreeAir-Wettbewerbssystem</span>
+      <span class="demo" data-en="Live · SpreeAir competition system">Live · SpreeAir-Wettbewerbssystem</span>
     </div>
     <div class="desk">
-      <section class="phone" aria-label="Anruf">
+      <section class="phone" aria-label="Anruf" data-aria="Hotline">
         <div class="stage">
-          <div class="row"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 15v-3a9 9 0 0 1 18 0v3M21 16c0 4-2 5-6 5"/><rect x="3" y="12" width="4" height="6" rx="2"/><rect x="17" y="12" width="4" height="6" rx="2"/></svg>SpreeAir Assistenz</h2>
-            <time id="timer" aria-label="Gesprächsdauer">00:00</time></div>
+          <div class="row"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 15v-3a9 9 0 0 1 18 0v3M21 16c0 4-2 5-6 5"/><rect x="3" y="12" width="4" height="6" rx="2"/><rect x="17" y="12" width="4" height="6" rx="2"/></svg><span data-en="SpreeAir assistant">SpreeAir Assistenz</span></h2>
+            <time id="timer" aria-label="Gesprächsdauer" data-aria="Conversation duration">00:00</time></div>
           <canvas id="wave" aria-hidden="true"></canvas>
-          <p id="status" role="status">Anrufen oder schreiben</p>
-          <p id="hint">Im Chat bleibt das Mikrofon aus.</p>
+          <p id="status" role="status" data-en="Call or start a chat">Anrufen oder schreiben</p>
+          <p id="hint" data-en="Your microphone stays off in chat.">Im Chat bleibt das Mikrofon aus.</p>
         </div>
         <div class="panel">
           <div id="fault" role="alert"></div>
           <form id="setup">
-            <p id="privacy">Deepslate verarbeitet und speichert dein Gespräch. Nutze nur Passagierdaten aus dem Wettbewerb. Bestätigte Änderungen gelten direkt im SpreeAir-System.</p>
-            <label><input id="consent" type="checkbox" required autocomplete="off" aria-describedby="privacy">Ich stimme der Verarbeitung und Speicherung zu.</label>
+            <p id="privacy" data-en="Deepslate processes and stores your conversation. Use only fictional passenger details from the competition. Confirmed changes take effect immediately in SpreeAir.">Deepslate verarbeitet und speichert dein Gespräch. Nutze nur Passagierdaten aus dem Wettbewerb. Bestätigte Änderungen gelten direkt im SpreeAir-System.</p>
+            <label><input id="consent" type="checkbox" required autocomplete="off" aria-describedby="privacy"><span data-en="I agree to the processing and storage of my conversation.">Ich stimme der Verarbeitung und Speicherung zu.</span></label>
             <div class="controls">
               <button id="start" type="submit" disabled>
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h4l2 5-3 2a15 15 0 0 0 7 7l2-3 5 2v4q0 2-3 2A19 19 0 0 1 2 6q0-3 2-3Z"/></svg>Anrufen
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h4l2 5-3 2a15 15 0 0 0 7 7l2-3 5 2v4q0 2-3 2A19 19 0 0 1 2 6q0-3 2-3Z"/></svg><span data-en="Call">Anrufen</span>
               </button>
               <button id="chat" type="submit" disabled>
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 4V6a2 2 0 0 1 2-2ZM8 9h8m-8 4h5"/></svg>Chat starten
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 4V6a2 2 0 0 1 2-2ZM8 9h8m-8 4h5"/></svg><span data-en="Start chat">Chat starten</span>
               </button>
             </div>
           </form>
@@ -52,10 +57,10 @@
             <div class="controls">
               <button id="mute" aria-pressed="false" disabled>
                 <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4M9 22h6"/><path class="slash" d="M2 2l20 20"/></svg>
-                <span>Stummschalten</span>
+                <span data-en="Mute">Stummschalten</span>
               </button>
               <button id="hangup">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 16q-1-2 0-4c5-6 15-6 20 0q1 2 0 4l-5 1-1-4a14 14 0 0 0-8 0l-1 4Z"/></svg><span>Auflegen</span>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 16q-1-2 0-4c5-6 15-6 20 0q1 2 0 4l-5 1-1-4a14 14 0 0 0-8 0l-1 4Z"/></svg><span data-en="Hang up">Auflegen</span>
               </button>
             </div>
           </div>
@@ -63,26 +68,26 @@
       </section>
       <section class="conversation" aria-labelledby="heading">
         <div class="row">
-          <h2 id="heading">Gesprächsverlauf</h2>
+          <h2 id="heading" data-en="Conversation">Gesprächsverlauf</h2>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-9l-6 4v-4a2 2 0 0 1-1-2ZM8 9h8m-8 4h5"/></svg>
         </div>
         <div id="empty">
-          <span class="small">SO KANNST DU BEGINNEN</span>
-          <p>„Mein Flug wurde gestrichen. Wie komme ich heute noch ans Ziel?“</p>
-          <p>Halte die Angaben zu deiner SpreeAir-Buchung bereit. Wir prüfen die aktuelle Lage und freie Plätze.</p>
+          <span class="small" data-en="TRY SAYING">SO KANNST DU BEGINNEN</span>
+          <p data-en="“My flight was cancelled. How can I still get there today?”">„Mein Flug wurde gestrichen. Wie komme ich heute noch ans Ziel?“</p>
+          <p data-en="Have your SpreeAir booking details ready. We’ll check the latest updates and available seats.">Halte die Angaben zu deiner SpreeAir-Buchung bereit. Wir prüfen die aktuelle Lage und freie Plätze.</p>
         </div>
-        <div class="stream" id="transcript" tabindex="0" role="log" aria-label="Beiträge und Aktionen" hidden></div>
+        <div class="stream" id="transcript" tabindex="0" role="log" aria-label="Beiträge und Aktionen" data-aria="Messages and actions" hidden></div>
         <form id="chatForm" hidden>
           <div class="composer">
-            <input id="chatInput" type="text" maxlength="1000" placeholder="Nachricht schreiben …" aria-label="Nachricht" autocomplete="off" enterkeyhint="send" required disabled>
-            <button id="sendChat" type="submit" aria-label="Senden" disabled>
+            <input id="chatInput" type="text" maxlength="1000" placeholder="Nachricht schreiben …" aria-label="Nachricht" data-aria="Message" data-placeholder="Write a message …" autocomplete="off" enterkeyhint="send" required disabled>
+            <button id="sendChat" type="submit" aria-label="Senden" data-aria="Send" disabled>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>
             </button>
           </div>
         </form>
       </section>
     </div>
-    <footer><span>SpreeAir &nbsp; / &nbsp; BER</span>KI-Assistenz · Deepslate Opal Preview</footer>
+    <footer><span>SpreeAir &nbsp; / &nbsp; BER</span><div data-en="AI assistant · Deepslate Opal Preview">KI-Assistenz · Deepslate Opal Preview</div></footer>
   </main>
 </body>
 </html>

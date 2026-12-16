@@ -18,13 +18,25 @@ from .access import LOGIN, configured_gate
 
 STARTS_PER_MINUTE = 3
 WEB = Path(__file__).resolve().parents[1] / "web"
-ASSETS = {"live.js", "live.css", "processor.js", "style.css", "mark.svg", "dm-sans.woff2"}
-ENTRY = LOGIN.replace("Private rehearsal", "Anruf").replace(
+ASSETS = {"language.js", "live.js", "live.css", "processor.js", "style.css", "mark.svg", "dm-sans.woff2"}
+LANGUAGE = (WEB / "language.js").read_text(encoding="utf-8")
+PICKER = """<select id="language" aria-label="Sprache" data-aria="Language" autocomplete="off">
+      <option lang="de" value="de">Deutsch</option>
+      <option lang="en" value="en">English</option>
+    </select>"""
+PICKER_CSS = """#language {margin-left:auto; background:white; border:1px solid #d6dcda; border-radius:10px;
+      color:#152f40; font:600 14px/1.3 system-ui,sans-serif; height:40px; padding:0 10px; cursor:pointer}"""
+ENTRY = LOGIN.replace('<html lang="en">', '<html lang="de">').replace(
+    "</style>", PICKER_CSS + "</style>"
+).replace("</header>", PICKER + "</header>").replace("Private rehearsal", "Live").replace(
     "PRIVATE REHEARSAL", "LIVE · BER"
 ).replace("Strike day at BER", "SpreeAir Hotline").replace(
     "Use the code from your host to open the passenger hotline simulator.",
-    "Nur für das Wettbewerbsteam. Bitte den persönlichen Zugangscode eingeben.",
-).replace("Entry code", "Zugangscode").replace("Open simulator", "Zur Hotline")
+    '<span data-en="For the competition team only. Enter your team access code.">'
+    'Nur für das Wettbewerbsteam. Bitte den Teamcode eingeben.</span>',
+).replace("Entry code", '<span data-en="Access code">Zugangscode</span>').replace(
+    "Open simulator", '<span data-en="Open hotline">Zur Hotline</span>'
+)
 
 
 def create_app():
@@ -59,7 +71,7 @@ def _login_fingerprint(gate, headers, expiry):
 
 def make_app(run, factory, *, writable=False):
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, redirect_slashes=False)
-    gate = configured_gate(mount="/live", template=ENTRY)
+    gate = configured_gate(mount="/live", template=ENTRY, script=LANGUAGE)
     configured = os.getenv("SPREEAIR_MAX_CALLS", "5")
     if configured not in {"1", "2", "3", "4", "5"}:
         raise RuntimeError("SPREEAIR_MAX_CALLS must be an integer from 1 to 5")

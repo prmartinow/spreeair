@@ -1,5 +1,6 @@
 """Offline test of the call boundary. No provider, real passenger or microphone."""
 import asyncio
+from base64 import b64encode
 import hashlib
 import secrets
 from contextlib import ExitStack
@@ -53,6 +54,19 @@ def login(client):
     assert "Path=/live/" in res.headers["set-cookie"]
     cookie = res.headers["set-cookie"].split(";")[0]
     return {"origin": ORIGIN, "cookie": cookie}
+
+
+def test_language_picker_is_bound_to_the_bundled_script(client):
+    http, _ = client
+    page = http.get("/live/")
+    assert 'id="language"' in page.text and 'value="en"' in page.text
+    script = page.text.split("<script>", 1)[1].split("</script>", 1)[0]
+    assert script == live_app.LANGUAGE
+    digest = b64encode(hashlib.sha256(script.encode()).digest()).decode()
+    policy = page.headers["Content-Security-Policy"]
+    assert "default-src 'none'" in policy
+    assert f"script-src 'sha256-{digest}';" in policy
+    assert http.get("/live/assets/language.js").status_code == 401
 
 
 def test_separate_competition_gate(client):

@@ -5,6 +5,7 @@ Set SPREEAIR_PUBLIC_PATH if the proxy strips a path such as /demo/.
 Sessions and limits live only in this process. Restart to revoke all access.
 """
 
+from base64 import b64encode
 import os
 import re
 from collections import OrderedDict, deque
@@ -46,9 +47,15 @@ def _length_error(request, limit):
 
 
 class _Gate:
-    def __init__(self, host, digest, public_path, *, mount="", template=LOGIN):
+    def __init__(self, host, digest, public_path, *, mount="", template=LOGIN, script=""):
         self.mount = mount
         self.template = template
+        self.script_policy = ""
+        if script:
+            # Only the bundled language picker may execute on the sign-in page.
+            script_hash = b64encode(sha256(script.encode()).digest()).decode("ascii")
+            self.script_policy = f"script-src 'sha256-{script_hash}'; "
+            self.template = template.replace("</body>", f"<script>{script}</script></body>")
         self.host = host
         self.digest = digest
         self.public_path = public_path
@@ -79,7 +86,7 @@ class _Gate:
             status_code=status,
             headers={
                 "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; "
-                "form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+                f"{self.script_policy}form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
                 **(RETRY if status == 429 else {}),
             },
         )
@@ -148,7 +155,7 @@ class _Gate:
         return await call_next(request)
 
 
-def configured_gate(*, mount="", template=LOGIN):
+def configured_gate(*, mount="", template=LOGIN, script=""):
     host = os.environ.get("SPREEAIR_PUBLIC_HOST", "")
     digest = os.environ.get("SPREEAIR_CODE_SHA256", "")
     label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
@@ -160,7 +167,7 @@ def configured_gate(*, mount="", template=LOGIN):
     if path != "/" and not re.fullmatch(r"/[A-Za-z0-9][A-Za-z0-9_-]{0,62}/", path):
         raise RuntimeError("Set SPREEAIR_PUBLIC_PATH to / or a single segment such as /demo/")
     return _Gate(host, bytes.fromhex(digest), path + mount.lstrip("/") + ("/" if mount else ""),
-                 mount=mount, template=template)
+                 mount=mount, template=template, script=script)
 
 
 def create_app():

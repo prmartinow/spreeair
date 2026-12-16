@@ -14,9 +14,82 @@ const labels = {
 };
 let current;
 
+// Translate only interface copy. Never interpret or rewrite conversation text.
+const english = new Map([
+  ["Verbindung wird aufgebaut", "Connecting"],
+  ["Bitte warte einen Moment.", "Please wait a moment."],
+  ["Ich höre zu", "Listening"],
+  ["Sprich einfach los.", "Go ahead and speak."],
+  ["Einen Moment bitte", "One moment"],
+  ["Dein Anliegen wird bearbeitet.", "We’re checking your request."],
+  ["SpreeAir spricht", "SpreeAir is speaking"],
+  ["Du kannst mich unterbrechen.", "You can interrupt me."],
+  ["SpreeAir bearbeitet deine Nachricht.", "SpreeAir is working on your message."],
+  ["Chat aktiv", "Chat active"],
+  ["Du kannst auf Deutsch oder Englisch schreiben.", "You can write in German or English."],
+  ["Mikrofon aus", "Microphone off"],
+  ["Du bist stummgeschaltet.", "You’re muted."],
+  ["Mikrofon an", "Unmute"],
+  ["Stummschalten", "Mute"],
+  ["Chat beenden", "End chat"],
+  ["Auflegen", "Hang up"],
+  ["Du", "You"],
+  ["Verbindung getrennt", "Disconnected"],
+  ["Chat beendet", "Chat ended"],
+  ["Anruf beendet", "Call ended"],
+  ["Das Mikrofon ist ausgeschaltet.", "Your microphone is off."],
+  ["Bestätigte Buchungen werden direkt geändert.", "Confirmed changes take effect immediately."],
+  ["Nur Auskunft · Buchungen bleiben unverändert.", "Information only · Bookings will stay unchanged."],
+  ["Das Mikrofon bleibt aus.", "Your microphone stays off."],
+  ["Bitte erlaube den Mikrofonzugriff im Browser.", "Allow microphone access in your browser."],
+  ["Die Assistenz meldet sich gleich.", "The assistant will be with you shortly."],
+  ["Der Chat ist nicht verfügbar.", "Chat is unavailable."],
+  ["Mikrofon nicht verfügbar. Bitte prüfe Gerät und Browserfreigabe.", "Check your microphone and browser permissions."],
+  ["Die Verbindung ist fehlgeschlagen.", "Couldn’t connect."],
+  ["Verbindung verloren. Bitte lade die Seite neu und versuche es erneut.", "Connection lost. Reload the page and try again."],
+  ["Die Antwort konnte nicht wiedergegeben werden.", "Couldn’t play the response."],
+  ["Alle Leitungen sind belegt. Bitte gleich erneut versuchen.", "All lines are busy. Please try again shortly."],
+  ["Zu viele Anrufe. Bitte in einer Minute erneut versuchen.", "Too many sessions. Please try again in a minute."],
+  ["Die Verbindung ist zu langsam. Bitte ruf erneut an.", "Your connection is too slow. Please try again."],
+  ["Der Sprachdienst ist gerade nicht verfügbar. Bitte versuche es erneut.", "The service is unavailable. Please try again."],
+  ["Der Aufbau hat zu lange gedauert. Bitte versuche es erneut.", "Connection timed out. Please try again."],
+  ["Das Zeitlimit des Gesprächs ist erreicht.", "This conversation reached its time limit."],
+  ["Die Verbindung ist fehlgeschlagen. Bitte versuche es erneut.", "Couldn’t connect. Please try again."],
+  ["Ergebnis ungeklärt", "Outcome uncertain"],
+  ["Nur Auskunft möglich", "Information only"],
+  ["Geburtsjahr benötigt", "Year of birth needed"],
+  ["Wohnort zur Prüfung benötigt", "City needed for verification"],
+  ["Ursprüngliche Flugnummer benötigt", "Original flight number needed"],
+  ["Zustimmung ausstehend", "Awaiting confirmation"],
+  ["Vorschlag verworfen", "Offer declined"],
+  ["Änderung von SpreeAir bestätigt", "Change confirmed by SpreeAir"],
+  ["Flug umgebucht", "Flight rebooked"],
+  ["Hotelgutschein ausgestellt", "Hotel voucher issued"],
+  ["Bahn-Gutschein ausgestellt", "Train voucher issued"],
+  ["Rückruf angefordert", "Callback requested"],
+  ["Lounge-Zugang bestätigt", "Lounge access confirmed"],
+]);
+for (const [label, translation] of [
+  ["Namenssuche", "Name search"], ["Identitätsprüfung", "Identity check"],
+  ["Buchungsstand", "Booking status"], ["Aktuelle Streikregeln", "Current strike rules"],
+  ["Meldungen vom BER", "BER updates"], ["Freie Ersatzflüge", "Alternative flights"],
+  ["Flugdetails", "Flight details"], ["Vorschlag zur Bestätigung", "Offer for confirmation"],
+  ["Entscheidung zum Vorschlag", "Decision on offer"],
+]) {
+  english.set(label, translation);
+  english.set(label + " abgeschlossen", translation + " complete");
+  english.set(label + " fehlgeschlagen", translation + " failed");
+}
+
+function copy(node, de, en = english.get(de) ?? de) {
+  node.dataset.enOriginal = de;
+  node.dataset.en = en;
+  node.textContent = document.documentElement.lang === "en" ? en : de;
+}
+
 function status(title, hint) {
-  $("status").textContent = title;
-  $("hint").textContent = hint;
+  copy($("status"), title);
+  copy($("hint"), hint);
 }
 
 function refresh(call) {
@@ -32,7 +105,7 @@ function refresh(call) {
   status(muted && phase === "listening" ? "Mikrofon aus" : title,
     muted ? "Du bist stummgeschaltet." : hint);
   mute.setAttribute("aria-pressed", String(muted));
-  mute.querySelector("span").textContent = muted ? "Mikrofon an" : "Stummschalten";
+  copy(mute.querySelector("span"), muted ? "Mikrofon an" : "Stummschalten");
 }
 
 // Both meters use the audio actually flowing through the browser graph.
@@ -92,19 +165,22 @@ function toolEntry(pending, message) {
   const {name, status, text, outcome} = message;
   const entry = pending.get(name) || document.createElement("div");
   entry.className = "tool";
-  entry.textContent = text;
+  const translation = english.get(text) ?? text;
   if (status === "started") {
     pending.set(name, entry);
     entry.classList.add("pending");
-    entry.textContent = text + " …";
+    copy(entry, text + " …", translation + " …");
   } else {
     pending.delete(name);
     if (status === "error") {
       entry.classList.add("failed");
-      entry.textContent = text + " · Fehler";
+      copy(entry, text + " · Fehler", translation + " · Error");
     } else if (name === "bestaetigen" && status === "success" && outcomes.has(outcome)) {
       entry.classList.add("verified");
-      entry.textContent = "✓ " + outcomes.get(outcome);
+      const receipt = outcomes.get(outcome);
+      copy(entry, "✓ " + receipt, "✓ " + english.get(receipt));
+    } else {
+      copy(entry, text);
     }
   }
   return entry;
@@ -122,7 +198,7 @@ function append(call, message) {
     entry.className = user ? "entry you" : "entry";
     const name = document.createElement("span");
     name.className = "name";
-    name.textContent = user ? "Du" : "SpreeAir";
+    copy(name, user ? "Du" : "SpreeAir");
     const line = document.createElement("p");
     line.textContent = message.text;
     entry.append(name, line);
@@ -180,7 +256,7 @@ function finish(call, error = "") {
   call.ctx?.close().catch(() => {});
   $("active").hidden = true;
   $("setup").hidden = false;
-  $("fault").textContent = error;
+  copy($("fault"), error);
   consent.checked = false;
   $("start").disabled = $("chat").disabled = true;
   $("chatForm").hidden = true;
@@ -206,9 +282,9 @@ function receive(call, data) {
       call.rate = msg.sampleRate || 24000;
       call.state = "listening";
       call.ready = true;
-      $("mode").textContent = msg.allowWrites
+      copy($("mode"), msg.allowWrites
         ? "Bestätigte Buchungen werden direkt geändert."
-        : "Nur Auskunft · Buchungen bleiben unverändert.";
+        : "Nur Auskunft · Buchungen bleiben unverändert.");
       if (call.chat) {
         chatInput.disabled = false;
         chatInput.focus();
@@ -286,15 +362,15 @@ async function start(event) {
     chat: event.submitter === $("chat"), replyTo: "", waiting: false,
     sources: new Set(), pending: new Map(), next: 0, rate: 24000, state: "connecting", muted: false,
   };
-  $("fault").textContent = "";
+  copy($("fault"), "");
   $("setup").hidden = true;
   $("active").hidden = false;
   $("timer").textContent = "00:00";
   document.body.classList.toggle("chatting", call.chat);
   mute.hidden = call.chat;
-  $("hangup").querySelector("span").textContent = call.chat ? "Chat beenden" : "Auflegen";
+  copy($("hangup").querySelector("span"), call.chat ? "Chat beenden" : "Auflegen");
   $("chatForm").hidden = !call.chat;
-  $("mode").textContent = call.chat ? "Das Mikrofon bleibt aus." : "Bitte erlaube den Mikrofonzugriff im Browser.";
+  copy($("mode"), call.chat ? "Das Mikrofon bleibt aus." : "Bitte erlaube den Mikrofonzugriff im Browser.");
   transcript.replaceChildren();
   transcript.hidden = true;
   $("empty").hidden = false;
@@ -324,7 +400,7 @@ async function start(event) {
     call.input.fftSize = call.output.fftSize = samples.length;
     ctx.createMediaStreamSource(call.stream).connect(call.input).connect(node).connect(ctx.destination);
     call.output.connect(ctx.destination);
-    $("mode").textContent = "Die Assistenz meldet sich gleich.";
+    copy($("mode"), "Die Assistenz meldet sich gleich.");
     connect(call);
   } catch {
     unavailable();
@@ -354,4 +430,6 @@ mute.onclick = () => {
   refresh(current);
 };
 window.addEventListener("pagehide", () => finish(current));
-window.addEventListener("keydown", event => { if (event.key === "Escape") finish(current); });
+window.addEventListener("keydown", event => {
+  if (event.key === "Escape" && event.target !== $("language")) finish(current);
+});
