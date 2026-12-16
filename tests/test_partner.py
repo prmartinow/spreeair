@@ -213,6 +213,18 @@ class TestPartner(IsolatedAsyncioTestCase):
         assert self.posts[-1] == ("rueckruf", {"passagierId": "P-1", **args})
         assert (await self.api.vorbereiten("rueckruf", **args))["status"] == "fehler"
 
+    async def test_unknown_rules_block_travel_but_not_callback(self):
+        await self.verify()
+        self.rules["version"] = "v2"
+        result = await self.api.vorbereiten("umbuchung", "F-23")
+        assert result["status"] == "fehler" and "Rückruf" in result["hinweis"]
+        args = {"grund": "Regeln geändert", "zusammenfassung": "Umbuchung nach München gewünscht."}
+        token = await self.offer("rueckruf", **args)
+        self.rules["version"] = "v9"
+        result = await self.api.bestaetigen(token, True)
+        assert result["status"] == "erfolg"
+        assert self.posts == [("rueckruf", {"passagierId": "P-1", **args})]
+
     async def test_unconfirmed_voucher_blocks_duplicate_even_after_search(self):
         await self.verify()
         self.responses["bahn-gutschein"] = {"status": "OK"}

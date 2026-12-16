@@ -318,7 +318,7 @@ class Partner:
     async def _conditions(self) -> Conditions:
         rules, notices = await asyncio.gather(self._get("regeln"), self._notices())
         if rules.get("version") not in {"v1", "v3"} or not rules.get("regeln"):
-            raise _Stop("Regeln geändert. Aktuelle Regeln abfragen und manuell klären. Keine Zusage.")
+            raise _Stop("Regeln geändert. Änderungen gesperrt, keine Zusage. Rückruf durch SpreeAir anbieten.")
         return Conditions(rules, notices)
 
     @_tool
@@ -483,8 +483,12 @@ class Partner:
         if (person["id"], action, fid if action == "umbuchung" else "") in self._bookings.rejected:
             raise _Stop("Diese Anfrage wurde abgelehnt. Nicht wiederholen. "
                         "Andere Option oder Klärung durch Mitarbeiter anbieten.")
-        conditions = await self._conditions()
-        rules = conditions.rules
+        # A verified, confirmed callback is the fallback when rules change. It never
+        # depends on the rule version or bulletins. Travel rules exist only for known versions.
+        conditions, rules = None, {}
+        if action != "rueckruf":
+            conditions = await self._conditions()
+            rules = conditions.rules
         body = {"passagierId": person["id"]}
         dest = person["ziel"]
         flight = None
@@ -552,7 +556,7 @@ class Partner:
         state = (
             person["status"], person.get("aktuellerFlug"),
             person.get("sonderstatus"), person.get("anschlussInfo"), person.get("vielflieger"),
-            conditions.connection_affected(person, self._day(None)), alternatives,
+            bool(conditions and conditions.connection_affected(person, self._day(None))), alternatives,
         )
         return _Proposal(action, body, question, state, rules, flight)
 
