@@ -231,8 +231,12 @@ async function exercise(browser, viewport) {
   await page.waitForSelector("#transcript .entry:not(.you)");
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   assert.equal(await page.evaluate(() => tracks.length), before);
+  tool("suche", "paused", "SpreeAir ausgelastet. Suche pausiert");
+  await page.getByText("SpreeAir ausgelastet. Suche pausiert", {exact: true}).waitFor();
+  assert.equal(await page.locator(".tool.failed, .tool.verified").count(), 0);
   await page.fill("#chatInput", "Welche Flüge gibt es?");
   await language("en");
+  assert.equal(await page.locator(".tool").last().textContent(), "SpreeAir is busy. Search paused");
   assert.equal(await page.inputValue("#chatInput"), "Welche Flüge gibt es?");
   assert.equal(await page.textContent("#hangup span"), "End chat");
   assert.equal(await page.textContent("#status"), "Chat active");

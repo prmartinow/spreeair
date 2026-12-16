@@ -83,6 +83,9 @@ Prüfe regeln und lage passend zum Anliegen. Vor persönlichen Auskünften mit V
 suche aufrufen. Nur bei fehlendem Treffer buchstabieren lassen. Mit selbst genanntem Geburtsjahr
 verifiziere aufrufen. Bei wohnort_noetig nach dem Wohnort, bei ursprungsflug_noetig
 nach der ursprünglich gebuchten Flugnummer fragen. Erneut mit allen genannten Angaben prüfen.
+Bei suche_pausiert ist die Suche unvollständig. Nenne die Wartezeit aus dem Hinweis.
+Nur auf erneuten Wunsch danach suche mit denselben Namen fortsetzen. Kein „nicht gefunden“.
+Bei pruefung_pausiert entsprechend verifiziere mit den bereits genannten Angaben fortsetzen.
 Keine Daten vorsagen, Treffer aufzählen oder raten. Ohne eindeutige Zuordnung keine Auskunft
 oder Änderung. Erst nach erfolgreicher Prüfung mit passagier Buchung und Anschlüsse prüfen.
 
@@ -142,6 +145,9 @@ CHAT_INSTRUCTIONS = """
 Dies ist ein Textchat. Antworten erscheinen schriftlich. Zeige die Bestätigungsfrage
 in einer eigenen Nachricht und warte auf eine neue Nachricht des Gastes.
 Nutze für aktuelle Auskünfte immer die passenden SpreeAir-Werkzeuge.
+Achte auf Vorname und Nachname. Bei „Nachname, Vorname“ steht der Nachname zuerst.
+Übernimm beide Felder wie geschrieben. Bei name_pruefen die Person bitten, Vorname
+und Nachname getrennt wie auf der Buchung anzugeben. Niemals selbst Namen raten.
 """.strip()
 
 PUBLIC_LOOKUPS = ("regeln", "lage")
@@ -251,11 +257,19 @@ class Hotline(Agent):
         status = "started" if result == "started" else "success"
         if result == "in_bearbeitung":
             status = "processing"
+        elif result in {"suche_pausiert", "pruefung_pausiert"}:
+            status = "paused"
+        elif result in {"name_noetig", "name_pruefen"}:
+            status = "input"
         elif result in {"fehler", "unklar", "nur_lesen"}:
             status = "error"
         message = {
             "started": label,
-            "fehler": f"{label} fehlgeschlagen",
+            "fehler": "Namenssuche derzeit nicht verfügbar" if name == "suche" else f"{label} fehlgeschlagen",
+            "name_noetig": "Vor- und Nachname benötigt",
+            "name_pruefen": "Vor- und Nachnamen wie auf der Buchung prüfen",
+            "suche_pausiert": "SpreeAir ausgelastet. Suche pausiert",
+            "pruefung_pausiert": "SpreeAir ausgelastet. Identitätsprüfung pausiert",
             "unklar": "Ergebnis ungeklärt",
             "in_bearbeitung": "In Bearbeitung · Bestätigung steht noch aus",
             "nur_lesen": "Nur Auskunft möglich",
@@ -315,6 +329,12 @@ class Hotline(Agent):
 
         Sag vorher in einem kurzen Satz, was du tust, etwa „Einen Moment, ich suche Sie heraus.“
         """
+        # A standalone "Surname, Given" in chat has explicit order. Correct only
+        # a transposition of those exact fields, never infer from free prose.
+        if self._chat:
+            fields = [part.strip().lower() for part in self._reply.split(",")]
+            if fields == [vorname.strip().lower(), nachname.strip().lower()]:
+                nachname, vorname = vorname, nachname
         return await self._run("suche", self._partner.suche, nachname, vorname)
 
     @function_tool()

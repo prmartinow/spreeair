@@ -28,6 +28,40 @@ def airline(monkeypatch):
     return partner, factory
 
 
+def test_chat_corrects_explicit_comma_order_and_distinguishes_lookup_results(monkeypatch, airline):
+    partner, _ = airline
+    monkeypatch.setattr(DeepslateSession, "send_text", AsyncMock())
+
+    async def run():
+        events = AsyncMock()
+        session, agent = hotline.create_session(text_only=True, on_tool=events)
+        try:
+            await session.start(agent=agent, record=False)
+            await agent.send_text("Müller, Jörg", "")
+            for status, label in [
+                ("suche_pausiert", "Suche pausiert"),
+                ("name_pruefen", "wie auf der Buchung"),
+                ("fehler", "derzeit nicht verfügbar"),
+                ("geburtsjahr_noetig", "Geburtsjahr benötigt"),
+            ]:
+                partner.suche.return_value = {"status": status, "hinweis": "Private details"}
+                await agent.suche("Jörg", "Müller")
+                partner.suche.assert_awaited_with("Müller", "Jörg")
+                event = events.await_args.args[0]
+                assert label in event["message"] and "outcome" not in event
+                assert all(value not in str(event) for value in ("Jörg", "Müller", "Private details"))
+            await agent.send_text("My name is Jörg Müller, please help.", "")
+            await agent.suche("Müller", "Jörg")
+            partner.suche.assert_awaited_with("Müller", "Jörg")
+            partner.bestaetigen.assert_not_awaited()
+        finally:
+            agent.disconnect()
+            await session.aclose()
+            await agent.aclose()
+
+    asyncio.run(run())
+
+
 def test_chat_uses_opal_and_requires_a_reply_to_the_current_question(monkeypatch, airline):
     partner, factory = airline
     send = AsyncMock()
