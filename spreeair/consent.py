@@ -5,6 +5,12 @@ import re
 _ACTIONS = {
     "umbuchung": r"umbuch|buchen|rebook|switch .*flight|move .*flight|book .*flight",
     "hotel": r"hotel|übernacht|overnight",
+    # A question about eligibility or opening hours is not an offer to issue access.
+    "lounge": (
+        r"\b(?:soll|darf) ich\b[^?.!]*\blounge[-‑ ]?zugang\b[^?.!]*\bausstellen\s*\?"
+        r"|\b(?:shall i|should i|may i|would you like me to) (?:arrange|issue|request|book|grant)"
+        r"\b[^?.!]*\blounge (?:access|pass)\b[^?.!]*\?"
+    ),
     "bahn-gutschein": r"bahn|zug|rail|train",
     "rueckruf": r"rückruf|zurückruf|call.?back|call .*back",
 }
