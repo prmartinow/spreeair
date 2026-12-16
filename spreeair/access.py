@@ -1,6 +1,7 @@
 """Private demo entry point: uvicorn spreeair.access:create_app --factory.
 
 Use one worker behind a trusted HTTPS proxy preserving the public Host.
+Set SPREEAIR_PUBLIC_PATH if the proxy strips a path such as /demo/.
 Sessions and limits live only in this process. Restart to revoke all access.
 """
 
@@ -19,23 +20,9 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from .speech import MAX_BYTES
 
 
-COOKIE = "__Host-spreeair"
 LIFETIME = 4 * 60 * 60
 LOGIN = Path(__file__).with_name("login.html").read_text(encoding="utf-8")
 RETRY = {"Retry-After": "60"}
-
-
-def _prompt(message="", status=200):
-    # Only fixed messages appear here. The entry code is never reflected.
-    return HTMLResponse(
-        LOGIN.replace("<!--message-->", message),
-        status_code=status,
-        headers={
-            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; "
-            "form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
-            **(RETRY if status == 429 else {}),
-        },
-    )
 
 
 def _allow(events, maximum):
@@ -59,22 +46,36 @@ def _length_error(request, limit):
 
 
 class _Gate:
-    def __init__(self, host, digest):
+    def __init__(self, host, digest, public_path):
         self.host = host
         self.digest = digest
+        self.public_path = public_path
+        self.cookie = "__Host-spreeair" if public_path == "/" else "__Secure-spreeair"
         self.sessions = OrderedDict()
         self.logins = deque()
         self.failures = deque()
         self.transcriptions = deque()
 
+    def _prompt(self, message="", status=200):
+        # Only fixed messages appear here. The entry code is never reflected.
+        return HTMLResponse(
+            LOGIN.replace("{{path}}", self.public_path).replace("<!--message-->", message),
+            status_code=status,
+            headers={
+                "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; "
+                "form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+                **(RETRY if status == 429 else {}),
+            },
+        )
+
     async def login(self, request):
         if request.method != "POST":
             return Response(status_code=405, headers={"Allow": "POST"})
         if not _allow(self.logins, 60):
-            return _prompt("Too many attempts. Try again in a minute.", 429)
+            return self._prompt("Too many attempts. Try again in a minute.", 429)
         form = request.headers.get("content-type", "").partition(";")[0].strip().lower()
         if request.url.query or form != "application/x-www-form-urlencoded":
-            return _prompt("Please use the entry form.", 400)
+            return self._prompt("Please use the entry form.", 400)
         if error := _length_error(request, 1024):
             return error
         body = await request.body()
@@ -83,7 +84,7 @@ class _Gate:
         while self.failures and self.failures[0][0] <= now - 60:
             self.failures.popleft()
         if len(self.failures) >= 30 or sum(ip == peer for _, ip in self.failures) >= 5:
-            return _prompt("Too many attempts. Try again in a minute.", 429)
+            return self._prompt("Too many attempts. Try again in a minute.", 429)
         try:
             [(field, code)] = parse_qsl(body.decode("ascii"), max_num_fields=1, errors="strict")
         except ValueError:
@@ -91,15 +92,16 @@ class _Gate:
         valid = compare_digest(sha256(code.encode()).digest(), self.digest)
         if field != "code" or len(code) > 256 or not valid:
             self.failures.append((now, peer))
-            return _prompt("That code didn’t match. Please try again.", 401)
+            return self._prompt("That code didn’t match. Please try again.", 401)
 
         token = token_urlsafe(32)
         if len(self.sessions) >= 128:
             self.sessions.popitem(last=False)
         self.sessions[token] = now + LIFETIME
-        response = RedirectResponse("/", status_code=303)
+        response = RedirectResponse(self.public_path, status_code=303)
         response.set_cookie(
-            COOKIE, token, max_age=LIFETIME, secure=True, httponly=True, samesite="strict", path="/"
+            self.cookie, token, max_age=LIFETIME, secure=True, httponly=True,
+            samesite="strict", path=self.public_path,
         )
         return response
 
@@ -116,11 +118,11 @@ class _Gate:
         if path == "/login":
             return await self.login(request)
 
-        token = request.cookies.get(COOKIE)
+        token = request.cookies.get(self.cookie)
         if self.sessions.get(token, 0) <= monotonic():
             self.sessions.pop(token, None)
             if path == "/" and request.method in {"GET", "HEAD"}:
-                return _prompt()
+                return self._prompt()
             return JSONResponse({"detail": "Enter the demo code again."}, status_code=401)
 
         if request.method == "POST":
@@ -142,4 +144,11 @@ def create_app():
         raise RuntimeError("Set SPREEAIR_PUBLIC_HOST to the exact public hostname")
     if not re.fullmatch(r"[0-9a-f]{64}", digest) or digest == sha256(b"").hexdigest():
         raise RuntimeError("Set SPREEAIR_CODE_SHA256 to a lowercase SHA-256 digest")
-    return simulator(gate=_Gate(host, bytes.fromhex(digest)))
+    path = os.environ.get("SPREEAIR_PUBLIC_PATH", "/")
+    if path != "/" and not re.fullmatch(r"/[A-Za-z0-9][A-Za-z0-9_-]{0,62}/", path):
+        raise RuntimeError("Set SPREEAIR_PUBLIC_PATH to / or a single segment such as /demo/")
+    app = simulator(gate=_Gate(host, bytes.fromhex(digest), path))
+    if path != "/":
+        # The proxy already stripped the prefix. Never redirect into another app.
+        app.router.redirect_slashes = False
+    return app

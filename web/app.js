@@ -67,7 +67,7 @@ const voice = new Voice({
   onError: message => { disarm(); el("fault").textContent = message; controls(); },
   onLevel: n => { level = n; if (quiet.matches) redraw(); },
 });
-const path = () => "/api/calls/" + state.id;
+const path = () => "./api/calls/" + state.id;
 const ended = () => state && ["complete", "stopped", "referred"].includes(state.phase);
 
 function play() {
@@ -117,7 +117,7 @@ function render() {
     if (agent) {
       const logo = new Image();
       logo.alt = "";
-      logo.src = "/assets/mark.svg";
+      logo.src = "./assets/mark.svg";
       name.prepend(logo);
     }
     if (agent && i === state.history.length-1) {
@@ -183,7 +183,7 @@ async function api(url, data) {
   if (res.status === 401) {
     ++generation;
     disarm();
-    location.replace("/");
+    location.replace("./");
     throw new Error("Please sign in again.");
   }
   const payload = await res.json();
@@ -200,7 +200,7 @@ async function restart() {
   el("fault").textContent = "";
   controls();
   try {
-    const fresh = await api("/api/calls", {scenario:el("scenario").value});
+    const fresh = await api("./api/calls", {scenario:el("scenario").value});
     if (run !== generation) return;
     state = fresh;
     busy = "";
@@ -254,7 +254,7 @@ async function transcribe(pcm) {
   busy = "Transcribing…";
   controls();
   try {
-    const {text} = await api("/api/transcribe", pcm);
+    const {text} = await api("./api/transcribe", pcm);
     if (run !== generation) return;
     busy = "";
     controls();

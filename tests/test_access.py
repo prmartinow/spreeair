@@ -18,6 +18,7 @@ ORIGIN = "https://" + HOST
 def code(monkeypatch):
     value = token_urlsafe(24)
     monkeypatch.setenv("SPREEAIR_PUBLIC_HOST", HOST)
+    monkeypatch.delenv("SPREEAIR_PUBLIC_PATH", raising=False)
     monkeypatch.setenv("SPREEAIR_CODE_SHA256", sha256(value.encode()).hexdigest())
     monkeypatch.delenv("SPREEAIR_WEBHOOK_SECRET", raising=False)
     return value
@@ -38,6 +39,9 @@ def submit(client, code):
     ("SPREEAIR_CODE_SHA256", sha256(b"").hexdigest()),
     ("SPREEAIR_PUBLIC_HOST", None), ("SPREEAIR_PUBLIC_HOST", ORIGIN),
     ("SPREEAIR_PUBLIC_HOST", "*.example"), ("SPREEAIR_PUBLIC_HOST", HOST + "/"),
+    ("SPREEAIR_PUBLIC_PATH", ""), ("SPREEAIR_PUBLIC_PATH", "/demo"),
+    ("SPREEAIR_PUBLIC_PATH", "//other/"), ("SPREEAIR_PUBLIC_PATH", "/../"),
+    ("SPREEAIR_PUBLIC_PATH", "/path/sub/"), ("SPREEAIR_PUBLIC_PATH", "/web%2fother/"),
 ])
 def test_bad_configuration_fails_closed(code, monkeypatch, name, value):
     if value is None:
@@ -112,3 +116,36 @@ def test_hosted_request_limits(client, code):
     for _ in range(60):
         assert client.post("/api/transcribe", content=b"x").status_code == 415
     assert client.post("/api/transcribe", content=b"x").status_code == 429
+
+
+def test_prefix_stripped_by_proxy_scopes_login_assets_and_session(code, monkeypatch):
+    monkeypatch.setenv("SPREEAIR_PUBLIC_PATH", "/demo/")
+
+    # Mirror a proxy that forwards only the contents of the demo directory.
+    demo = access.create_app()
+
+    async def proxy(scope, receive, send):
+        if scope["type"] == "http" and scope["path"].startswith("/demo/"):
+            path = scope["path"].removeprefix("/demo")
+            scope = {**scope, "path": path, "raw_path": path.encode()}
+        await demo(scope, receive, send)
+
+    with TestClient(proxy, base_url=ORIGIN, follow_redirects=False) as c:
+        c.headers["origin"] = ORIGIN
+        page = c.get("/demo/")
+        assert 'action="/demo/login"' in page.text
+        login = c.post("/demo/login", data={"code": code})
+        assert login.status_code == 303 and login.headers["location"] == "/demo/"
+        cookie = login.headers["set-cookie"]
+        assert cookie.startswith("__Secure-spreeair=")
+        assert "Path=/demo/" in cookie and "domain=" not in cookie.lower()
+        assert all(v in cookie.lower() for v in ("secure", "httponly", "samesite=strict"))
+        assert "Entry code" in c.get("/").text
+        assert c.get("/assets/app.js").status_code == 401
+        home = c.get("/demo/").text
+        assert 'src="./assets/app.js"' in home and 'href="./assets/style.css"' in home
+        assert c.get("/demo/assets/app.js").status_code == 200
+        call = c.post("/demo/api/calls", json={}).json()
+        assert c.get("/demo/api/calls/" + call["id"]).status_code == 200
+        assert c.get("/api/calls/" + call["id"]).status_code == 401
+        assert c.post("/demo/api/calls/", json={}).status_code == 404
