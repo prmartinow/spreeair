@@ -1,8 +1,10 @@
 # SpreeAir · Strike day at BER
 
-The [live competition hotline](docs/live.md) connects a browser call to LiveKit Agents, Deepslate Opal and the SpreeAir partner API. It supports rebooking, domestic train vouchers, callbacks and GOLD lounge access. Hotel requests follow current availability. Airline changes require explicit enablement and spoken confirmation.
+The [live competition hotline](docs/live.md) connects browser chat and voice calls to LiveKit Agents, Deepslate Opal and the SpreeAir partner API. It supports rebooking, domestic train vouchers, callbacks and GOLD lounge access. Hotel requests follow current availability. Airline changes require explicit enablement and explicit confirmation by text or voice.
 
 The live hotline checks airline notices and the active rules again when the caller confirms. Under v3 it checks protected seats per flight, blocks hotels and offers alternatives. See the [wildcard checks](docs/live.md#strike-updates) for the delayed-flight and Frankfurt scenarios.
+
+Sign in with the team code and choose **Chat starten** for text or **Anrufen** for voice. Both use the same live competition records. Only calls request microphone access. Use fictional competition passengers only.
 
 ## Offline rehearsal
 

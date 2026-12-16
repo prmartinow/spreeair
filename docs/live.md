@@ -1,12 +1,17 @@
 # Live SpreeAir hotline
 
-Open `/live/` under the configured public prefix. Sign in with the team code. The judge gives consent to the preview's voice processing and storage, clicks **Anrufen** and grants microphone permission. Use fictional passenger details only. Start in German or ask for English. A caller can interrupt, mute or hang up at any time.
+Open the service at the configured public prefix. It redirects to `/live/` under that prefix. Sign in with the team code and review the conversation storage notice. Both modes use Opal and the live airline. Use fictional competition passengers only.
 
-The first line under the waveform during a call shows whether changes are enabled. **Nur Auskunft** means the airline cannot be changed. A green check in the conversation appears only after the backend has evidence for the action it names. Check the team's airline record after the call. A callback records a request for a human to call later.
+- **Chat starten** opens a text conversation in German or English. Type a message and press Enter or **Senden**. Chat does not request the microphone or play audio.
+- **Anrufen** starts a voice conversation after microphone permission. You can interrupt, mute or hang up at any time.
+
+The status above the controls shows whether changes are enabled. **Nur Auskunft** means the airline cannot be changed. A green check in the conversation appears only after the backend has evidence for the action it names. Check the team's airline record after the call. A callback records a request for a human to call later.
 
 ## How it works
 
-The browser streams 20 ms frames of signed 16-bit mono audio at 16 kHz over a same-origin WebSocket. A [LiveKit Agents](https://docs.livekit.io/agents/) session connects custom audio endpoints to [Deepslate Opal](https://docs.deepslate.eu/livekit). Opal controls turn detection. The server paces 24 kHz audio and the browser clears queued audio when interrupted. No separate media server is required.
+The browser opens one authenticated WebSocket per conversation. Text and voice share the same login, capacity limits, passenger checks and airline tools. The chat endpoint `/live/api/chat` sends typed turns to Opal with speech synthesis disabled. A typed confirmation has to reference the most recent matching offer shown in this chat. A new message or disconnect invalidates the previous answer. The server keeps the airline proposal identifier private.
+
+On `/live/api/live`, the browser streams 20 ms frames of signed 16-bit mono audio at 16 kHz over a same-origin WebSocket. A [LiveKit Agents](https://docs.livekit.io/agents/) session connects custom audio endpoints to [Deepslate Opal](https://docs.deepslate.eu/livekit). Opal controls turn detection. The server paces 24 kHz audio and the browser clears queued audio when interrupted. No separate media server is required.
 
 The agent uses the team's partner API. It can read the strike rules, announcements, passenger record and available flights. Verification requires a matching first name, surname and year of birth. When names and birth years coincide, ask for the caller's city. If several still match, ask for the original flight number. Keep the previous answers in the next verification request. If the match is still ambiguous, withhold travel details and changes and direct the caller to staff. The tools never return a list of candidates or suggest the answers.
 
@@ -43,7 +48,7 @@ Check provider acceptance with a text-only session after changing the settings. 
 
 ## Host the service
 
-Build a reviewed commit with `bash deploy/build-live.sh HEAD`. The container uses one worker on port 8080. Place it behind a trusted HTTPS proxy with WebSocket support and an idle timeout longer than the 270-second call limit. Forward Host, Origin, cookie and scheme. Strip only the public prefix and keep `/live/` in the upstream request. Disable direct ingress and request-body logging. Keep the offline simulator separately deployed.
+Build a reviewed commit with `bash deploy/build-live.sh HEAD`. The container uses one worker on port 8080. Place it behind a trusted HTTPS proxy with WebSocket support and an idle timeout longer than the 270-second call limit. Forward Host, Origin, cookie and scheme. Strip only the public prefix and keep `/live/` in the upstream request. Disable direct ingress and request-body logging. Forward the prefix root and its subpaths to this service. Keep the offline simulator off the public route.
 
 Supply the following settings at runtime through a secret manager or deployment configuration. Omit all airline and provider secrets from browser code, build arguments and source archives.
 
@@ -58,11 +63,11 @@ Supply the following settings at runtime through a secret manager or deployment 
 | `SPREEAIR_MAX_CALLS` | Simultaneous calls per worker, 1–5. Defaults to 5. Voice provider and airline limits also apply. |
 | `SPREEAIR_ALLOW_WRITES` | Defaults to read-only. Only `confirmed` enables consent-gated changes to competition data. |
 
-Use one replica with one worker. Everyone signs in with the same team code, which gives each browser a separate session with the configured write access. At capacity, new callers get a busy message. A login can start three calls per rolling minute, with a shared limit of three times the configured capacity. Login sessions expire after four hours or a restart. Preview calls consume credits and the provider retains conversations. Do not log transcripts, provider URLs containing credentials or raw tool payloads.
+Use one replica with one worker. Chat and voice share the configured conversation limit. Everyone signs in with the same team code, which gives each browser a separate session with the configured write access. At capacity, new callers get a busy message. A login can start three calls per rolling minute, with a shared limit of three times the configured capacity. Login sessions expire after four hours or a restart. Preview calls and chats consume credits and the provider retains conversations. Do not log transcripts, provider URLs containing credentials or raw tool payloads.
 
 ## Before the jury
 
-- Run the offline suite from the README. With its Chromium setup, run `NODE_PATH="$PWD/.browser/node_modules" node tests/live.cjs`. The browser test uses a mock socket and synthetic microphone.
+- Run the offline suite from the README. With its Chromium setup, run `NODE_PATH="$PWD/.browser/node_modules" node tests/live.cjs`. The browser test checks chat without microphone access and voice with synthetic audio. Both use mock sockets.
 - For a permitted metered check, leave writes off. Ask “Was ist heute am BER los?” and check that the latest operations notice is used. Ask about an alternative, interrupt and hang up. Check that the microphone stops.
 - Recheck current rules and announcements after each change. The adapter implements rule versions `v1` and `v3`. Unknown versions block changes until reviewed. Update eligibility and fixture tests for any new policy before enabling it.
 - For a judged call, verify the release and write setting, sign in again after a restart and leave the consent control for the caller. Use headphones in a noisy room. Keep the Desk open for observing outcomes only.
