@@ -331,6 +331,10 @@ class TestHotline(IsolatedAsyncioTestCase):
         for question, reply in [
             ("Soll ich einen Rückruf vereinbaren?", "Ja."),
             ("Shall I prepare a rebooking for SPR 23?", "Yes, please."),
+            ("Sorry, the booking didn't go through yet. Shall I rebook you", "Yes."),
+            ("The fee is 50 euros. Shall I rebook you free of charge on flight SPR 23 to Munich on 16 December 2026 at 19:30?", "Yes."),
+            ("Sorry. Shall I rebook you free of charge on flight SPR 23 to Munich on 16 December 2026 at 19:45?", "Yes."),
+            ("Shall I rebook you free of charge on flight SPR 23 to Munich on 16 December 2026 at 19:30?", "Yes, make the booking if the hotel is included."),
             ("Soll ich Sie kostenlos auf Flug SPR 23 nach München am 16.12.2026 um 19:45 Uhr umbuchen?", "Ja."),
             ("Soll ich Sie kostenlos auf Flug SPR 23 nach Frankfurt am 16.12.2026 um 19:30 Uhr umbuchen?", "Ja."),
             ("Shall I rebook you free of charge on flight SPR 23 to Munich on 17 December 2026 at 19:30?", "Yes."),
