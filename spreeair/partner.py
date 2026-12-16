@@ -633,7 +633,13 @@ class Partner:
                     "fehler", aktion=action, http_status=response.status_code,
                 )
             if response.status_code == 202:
-                pending = _json(response).get("status") == "PENDING"
+                ack = _json(response)
+                pending = (
+                    ack.get("status") == "PENDING" and ack.get("passagierId", pid) == pid
+                    and not (ack.get("fehler") or ack.get("error"))
+                    and (not proposal.flight or "neuerFlug" not in ack
+                         or ack["neuerFlug"] == proposal.flight["flugNr"])
+                )
             elif response.status_code == 200 or (not proposal.flight and response.status_code == 201):
                 data = _json(response)
         except httpx.HTTPError:

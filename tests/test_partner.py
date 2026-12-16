@@ -597,6 +597,19 @@ class TestPartner(IsolatedAsyncioTestCase):
             assert (await self.api.passagier())["offen"] == ["umbuchung"]
         assert len(self.posts) == 2
 
+    async def test_conflicting_pending_reply_cannot_acknowledge_this_submission(self):
+        for mismatch in ({"passagierId": "P-2"}, {"neuerFlug": "SPR 99"}, {"fehler": "rejected"}):
+            self.person.update(status="GESTRANDET", aktuellerFlug=None)
+            self.api = self.make_api(allow_writes=True)
+            self.post_code = 202
+            self.responses["umbuchung"] = {"status": "PENDING", **mismatch}
+            await self.verify()
+            result = await self.api.bestaetigen(await self.offer(), True)
+            assert result["status"] == "unklar" and "in_bearbeitung" not in result
+            assert "beleg" not in result and "SPR 23" not in result["hinweis"]
+            assert (await self.api.vorbereiten("umbuchung", "F-23"))["status"] == "fehler"
+        assert len(self.posts) == 3
+
     async def test_voucher_accepts_city_or_code_only_for_the_confirmed_destination(self):
         for reported, valid in (("Frankfurt", True), ("FRA", True), ("Frankfurt ", True),
                                 ("München", False), ("Frankfurt (Oder)", False), (None, False)):
