@@ -40,7 +40,7 @@ class TestHotline(IsolatedAsyncioTestCase):
 
     async def test_real_session_greeting_tools_and_settings(self):
         self.speak.assert_awaited_once_with(hotline.GREETING, True, False)
-        self.factory.assert_called_once_with("team", allow_writes=True)
+        self.factory.assert_called_once_with("team", allow_writes=True, coordinator=None)
         tools = self.agent.realtime_llm_session.tools.function_tools
         assert set(tools) == {
             "suche", "verifiziere", "passagier", "regeln", "lage", "flug", "fluege",
@@ -66,9 +66,10 @@ class TestHotline(IsolatedAsyncioTestCase):
         with pytest.raises(ValueError, match="DEEPSLATE_VENDOR_ID"):
             hotline.create_session()
         self.config.update(DEEPSLATE_VENDOR_ID="vendor", DEEPSLATE_MODEL="opal-v2.1")
-        session, agent = hotline.create_session()
+        coordinator = hotline.BookingCoordinator()
+        session, agent = hotline.create_session(coordinator=coordinator)
         assert session.llm._opts.model == "opal-v2.1"
-        self.factory.assert_called_with("team", allow_writes=False)
+        self.factory.assert_called_with("team", allow_writes=False, coordinator=coordinator)
         await agent.aclose()
         self.partner.aclose.assert_awaited_once()
 

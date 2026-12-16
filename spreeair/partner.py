@@ -1,7 +1,9 @@
 """One call against the SpreeAir partner API. Writes require a one-use proposal."""
 
 import asyncio
+from collections import defaultdict
 from collections.abc import Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from email.utils import parsedate_to_datetime
@@ -111,6 +113,26 @@ class _Proposal:
     flight: dict | None
 
 
+class BookingCoordinator:
+    """One per airline account in the single live worker. No caller or offer data."""
+
+    def __init__(self):
+        self.done: dict[str, set[str]] = {}
+        self.hold: dict[str, set[str]] = {}
+        self._passengers = defaultdict(asyncio.Lock)
+        self._flights = defaultdict(asyncio.Lock)
+
+    @asynccontextmanager
+    async def change(self, proposal: _Proposal):
+        # Only IDs from validated airline responses. Always take locks in this order.
+        async with self._passengers[proposal.body["passagierId"]]:
+            if proposal.flight:
+                async with self._flights[proposal.flight["id"]]:
+                    yield
+            else:
+                yield
+
+
 class Partner:
     """Create one instance per conversation and close it when the call ends."""
 
@@ -119,6 +141,7 @@ class Partner:
         api_key: str,
         *,
         allow_writes: bool = False,
+        coordinator: BookingCoordinator | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
         today: date | None = None,
     ):
@@ -138,8 +161,7 @@ class Partner:
         self._candidates: dict[str, tuple[str, str]] = {}
         self._person: dict | None = None
         self._pending: tuple[str, _Proposal] | None = None
-        self._done: dict[str, set[str]] = {}
-        self._hold: dict[str, set[str]] = {}
+        self._bookings = coordinator or BookingCoordinator()
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -269,7 +291,7 @@ class Partner:
     @_tool
     async def passagier(self) -> dict:
         person = await self._current()
-        outstanding = self._hold.get(person["id"])
+        outstanding = self._bookings.hold.get(person["id"])
         if outstanding:
             return _reply(
                 "Vorgang ungeklärt. Nicht erneut absenden. Klärung durch SpreeAir anbieten.",
@@ -422,10 +444,10 @@ class Partner:
 
     def _guard(self, person: dict, action: str) -> None:
         pid = person["id"]
-        pending = self._hold.get(pid, set())
+        pending = self._bookings.hold.get(pid, set())
         if pending and (action != "rueckruf" or action in pending):
             raise _Stop("Vorgang ungeklärt. Nicht wiederholen. Klärung durch Mitarbeiter anbieten.")
-        done = self._done.get(pid, set())
+        done = self._bookings.done.get(pid, set())
         if action in done or (action in TRAVEL and done & TRAVEL):
             raise _Stop("Für diese Person wurde der Vorgang bereits abgeschlossen.")
         if action == "hotel" and (
@@ -524,6 +546,11 @@ class Partner:
         self._pending = None
         if bestaetigt is not True:
             return _reply("Vorschlag verworfen. Nichts geändert.", "abgebrochen")
+        # Recheck inside the lock. A competing call may have taken the last seat.
+        async with self._bookings.change(proposal):
+            return await self._commit(proposal, still_confirmed)
+
+    async def _commit(self, proposal: _Proposal, still_confirmed: Callable[[], bool] | None) -> dict:
         body = proposal.body
         current = await self._proposal(
             proposal.action, body.get("flugId", ""), body.get("grund", ""), body.get("zusammenfassung", "")
@@ -544,7 +571,7 @@ class Partner:
         # There is no documented idempotency key. A lost reply must never cause a retry.
         pid = proposal.body["passagierId"]
         action = proposal.action
-        held = self._hold.setdefault(pid, set())
+        held = self._bookings.hold.setdefault(pid, set())
         held.add(action)
         data = {}
         try:
@@ -575,7 +602,7 @@ class Partner:
                 "unklar", aktion=action,
             )
         held.remove(action)
-        self._done.setdefault(pid, set()).add(action)
+        self._bookings.done.setdefault(pid, set()).add(action)
         return _reply("Vorgang bestätigt. Nur die Belegdaten nennen.", "erfolg", aktion=action, beleg=receipt)
 
     @staticmethod

@@ -7,7 +7,7 @@ from unittest import IsolatedAsyncioTestCase
 
 import httpx
 
-from spreeair.partner import Partner
+from spreeair.partner import BookingCoordinator, Partner
 
 
 class TestPartner(IsolatedAsyncioTestCase):
@@ -388,4 +388,97 @@ class TestPartner(IsolatedAsyncioTestCase):
         assert (await self.api.passagier())["offen"] == ["bahn-gutschein"]
         assert (await self.api.bestaetigen(token, True))["status"] == "fehler"
         assert (await self.api.vorbereiten("bahn-gutschein"))["status"] == "fehler"
+        assert len(self.posts) == 1
+
+    async def parallel_offers(self, *, second_year=1971, action="bahn-gutschein", handler=None):
+        coordinator = BookingCoordinator()
+        if second_year != 1971:
+            self.people["P-2"] = {**self.person, "id": "P-2", "geburtsjahr": second_year}
+        calls = []
+        for year in (1971, second_year):
+            api = self.make_api(handler=handler, allow_writes=True, coordinator=coordinator)
+            await api.suche("Müller", "Klara")
+            assert (await api.verifiziere(year))["status"] == "ok"
+            result = await api.vorbereiten(action, flug_id="F-23" if action == "umbuchung" else "")
+            assert result["status"] == "bestaetigung_noetig"
+            calls.append((api, result["vorschlag_id"]))
+        return calls
+
+    async def test_same_passenger_submits_once_across_calls(self):
+        for timeout in (False, True):
+            with self.subTest(timeout=timeout):
+                self.posts.clear()
+                self.timeout = timeout
+                calls = await self.parallel_offers()
+                results = await asyncio.gather(*(api.bestaetigen(token, True) for api, token in calls))
+                expected = "unklar" if timeout else "erfolg"
+                assert sorted(r["status"] for r in results) == sorted(["fehler", expected])
+                assert len(self.posts) == 1
+                for api, token in calls:
+                    assert (await api.vorbereiten("bahn-gutschein"))["status"] == "fehler"
+                    if timeout:
+                        assert (await api.passagier())["status"] == "unklar"
+
+    async def test_namesakes_can_receive_separate_vouchers_in_parallel(self):
+        both = asyncio.Event()
+        arrived = set()
+
+        async def handler(request):
+            if request.method != "POST":
+                return self.airline(request)
+            pid = json.loads(request.content)["passagierId"]
+            arrived.add(pid)
+            if len(arrived) == 2:
+                both.set()
+            await asyncio.wait_for(both.wait(), 1)
+            return httpx.Response(200, json={"passagierId": pid, "gutscheinId": "B-" + pid})
+
+        calls = await self.parallel_offers(second_year=1988, handler=handler)
+        results = await asyncio.gather(*(api.bestaetigen(token, True) for api, token in calls))
+        assert [r["beleg"]["gutscheinId"] for r in results] == ["B-P-1", "B-P-2"]
+
+    async def test_same_flight_checks_remaining_seat_after_competing_submission(self):
+        self.flight["freiePlaetze"] = 1
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def handler(request):
+            if request.method == "POST":
+                started.set()
+                await asyncio.wait_for(release.wait(), 1)
+                self.flight["freiePlaetze"] -= 1
+            return self.airline(request)
+
+        (first, a), (second, b) = await self.parallel_offers(
+            second_year=1988, action="umbuchung", handler=handler,
+        )
+        booking = asyncio.create_task(first.bestaetigen(a, True))
+        await asyncio.wait_for(started.wait(), 1)
+        competing = asyncio.create_task(second.bestaetigen(b, True))
+        await asyncio.sleep(0)
+        release.set()
+        assert (await booking)["status"] == "erfolg"
+        result = await competing
+        assert result["status"] == "fehler" and "verfügbar" in result["hinweis"]
+        assert len(self.posts) == 1 and self.flight["freiePlaetze"] == 0
+        assert (await second.bestaetigen(b, True))["status"] == "fehler"
+
+    async def test_hangup_during_submission_keeps_other_call_from_retrying(self):
+        sent = asyncio.Event()
+
+        async def handler(request):
+            response = self.airline(request)
+            if request.method == "POST":
+                sent.set()
+                await asyncio.Event().wait()
+            return response
+
+        (first, a), (second, b) = await self.parallel_offers(handler=handler)
+        booking = asyncio.create_task(first.bestaetigen(a, True))
+        await asyncio.wait_for(sent.wait(), 1)
+        booking.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await booking
+        assert (await second.bestaetigen(b, True))["status"] == "fehler"
+        assert (await second.passagier())["offen"] == ["bahn-gutschein"]
         assert len(self.posts) == 1

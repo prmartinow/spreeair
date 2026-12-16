@@ -22,7 +22,7 @@ from livekit.agents import (
 )
 
 from .consent import asks_about, clear_consent
-from .partner import Partner
+from .partner import BookingCoordinator, Partner
 
 
 GREETING = (
@@ -318,6 +318,7 @@ def _required(name: str) -> str:
 
 def create_session(
     *, allow_writes: bool = False, on_tool: ToolCallback | None = None,
+    coordinator: BookingCoordinator | None = None,
 ) -> tuple[AgentSession, Hotline]:
     """Build a fresh session. The caller attaches audio I/O and starts LiveKit."""
     key = _required("SPREEAIR_KEY")
@@ -344,4 +345,5 @@ def create_session(
         llm=model,
         turn_handling={"interruption": {"enabled": True, "resume_false_interruption": False}},
     )
-    return session, Hotline(Partner(key, allow_writes=allow_writes), model, on_tool)
+    partner = Partner(key, allow_writes=allow_writes, coordinator=coordinator)
+    return session, Hotline(partner, model, on_tool)

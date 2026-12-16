@@ -4,6 +4,7 @@ import logging
 import os
 from collections import deque
 from contextlib import suppress
+from functools import partial
 from hashlib import sha256
 from pathlib import Path
 from time import monotonic
@@ -33,6 +34,7 @@ def create_app():
         logger.handlers = [logging.NullHandler()]
         logger.propagate = False
     from .hotline import create_session
+    from .partner import BookingCoordinator
     from .stream import bridge
 
     required = ("SPREEAIR_KEY", "DEEPSLATE_VENDOR_ID", "DEEPSLATE_ORGANIZATION_ID",
@@ -40,7 +42,8 @@ def create_app():
     if not all(os.getenv(key, "").strip() for key in required):
         raise RuntimeError("Missing hotline credentials")
     writable = os.getenv("SPREEAIR_ALLOW_WRITES", "") == "confirmed"
-    return make_app(bridge, create_session, writable=writable)
+    factory = partial(create_session, coordinator=BookingCoordinator())
+    return make_app(bridge, factory, writable=writable)
 
 
 def _login_fingerprint(gate, headers, expiry):
