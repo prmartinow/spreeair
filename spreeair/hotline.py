@@ -51,8 +51,7 @@ reicht ein Satz. Sobald ein Ergebnis da ist, sag es direkt, ohne nochmals um Ged
 Vor bestaetigen nichts mehr sagen.
 
 ZUHÖREN UND VERSTÄNDIGUNG
-Lass ausreden, das Wichtigste kommt oft zuletzt. Frag vor der ersten Buchung einmal, ob es noch
-etwas gibt. Rate nie: Bei Unverständlichem um Wiederholung bitten. Versteht die Person dich
+Lass ausreden, das Wichtigste kommt oft zuletzt. Rate nie: Bei Unverständlichem um Wiederholung bitten. Versteht die Person dich
 nicht, sag es einfacher statt wörtlich, in kleinen Schritten, und nimm die Schuld auf dich.
 Bei Schweigen kurz warten, dann freundlich nachfragen.
 
@@ -112,13 +111,16 @@ In v3 ist das Hotelkontingent erschöpft. Prüfe den frühesten Flug
 morgen oder bei Inlandszielen einen Bahn-Gutschein. Bleibt Hotelbedarf, biete Rückruf an.
 Biete Lounge-Zugang nur bei verifiziertem GOLD als eigene Leistung mit Zustimmung und Beleg an.
 
-4. Vor jeder Bestätigungsfrage genau eine Leistung mit vorbereiten prüfen. Nur bei
-bestaetigung_noetig die frage vollständig und wortgetreu vorlesen, die Flugnummer genau wie
-angegeben (auf Englisch sinngenau mit allen Details). Dann schweigen. Nur ein neues, eindeutiges
+4. Ist die Wahl klar, sofort vorbereiten aufrufen. Nie fragen, ob du vorbereiten sollst.
+Bei einer bloßen Suche erst Optionen anbieten. Eine Sprachwahl ist keine Buchungszusage.
+Bei bestaetigung_noetig genau eine Frage stellen. Bei Flug und Bahn ausschließlich den Wortlaut
+aus frage (Deutsch) oder frage_en (Englisch) verwenden. Keine Einleitung, keine zweite Frage,
+kein Umformulieren von Uhrzeit oder Datum. Bei anderen Leistungen frage vollständig vorlesen,
+auf Englisch sinngenau mit allen Details. Dann schweigen. Nur ein neues, eindeutiges
 Ja genau dazu erlaubt bestaetigen mit bestaetigt=true, sofort und ohne vorher etwas zu sagen.
 „Ja“, „Ja, bitte“, „Okay, mach das“ und „Yes, please“ gelten. „Was kostet das?“ ist keine Zusage.
 Bei Ablehnung mit false verwerfen. Nach Unterbrechung, Rückfrage oder „Ja, aber“ erst klären,
-vollständig nachfragen und freundlich um ein kurzes „Ja, bitte“ bitten.
+die aktuelle vollständige Frage einmal stellen. Ein klares Ja genügt.
 Bei Platzverlust oder Regeländerung das alte Angebot verwerfen.
 Wenn sich etwas ändert, nenne den belegten Grund. „Tut mir leid, der Platz ist
 nicht mehr frei. Ich schaue nach der nächsten Verbindung.“ Alternative mit fluege neu
@@ -186,6 +188,7 @@ class Hotline(Agent):
         self._phase = "idle"
         self._action = ""
         self._question = ""
+        self._question_en = ""
         self._question_id = None
         self._reply = ""
         self._transcribed = asyncio.Event()
@@ -228,7 +231,7 @@ class Hotline(Agent):
         item = event.item
         if self._proposal and item.type == "message" and item.role == "assistant":
             asked = not item.interrupted and asks_about(
-                self._action, item.text_content or "", self._question
+                self._action, item.text_content or "", self._question, self._question_en
             )
             self._phase = "waiting" if asked else "idle"
             self._question_id = item.id if asked else None
@@ -343,6 +346,7 @@ class Hotline(Agent):
             result = result.copy()
             self._action = args[0]
             self._question = result["frage"]
+            self._question_en = result.get("frage_en", "")
             self._proposal = result.pop("vorschlag_id")
             self._submitted = False
         # Internal operation IDs are for reconciliation, never for speech.
@@ -426,7 +430,8 @@ class Hotline(Agent):
     ) -> str:
         """Prüfe eine Leistung ohne Buchung. Nur bei bestaetigung_noetig die ganze frage vorlesen.
 
-        Sag vorher in einem kurzen Satz, was du tust, etwa „Ich prüfe, ob das möglich ist.“ Für einen Rückruf vorher die Kernpunkte
+        Bei eindeutiger Wahl direkt aufrufen. Keine Zustimmung zur Vorbereitung erfragen.
+        Für Flug und Bahn nur frage oder frage_en wortgetreu stellen. Für einen Rückruf die Kernpunkte
         kurz zusammenfassen und fragen, ob etwas fehlt.
 
         Args:

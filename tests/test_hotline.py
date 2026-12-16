@@ -100,9 +100,10 @@ class TestHotline(IsolatedAsyncioTestCase):
             assert "1971" not in str(event) and "outcome" not in event
 
     async def offer(self, action="umbuchung", flight="F-23"):
-        self.question = "Soll ich Sie auf SPR 23 umbuchen?"
+        self.question = "Soll ich Sie kostenlos auf Flug SPR 23 nach München am 16.12.2026 um 19:30 Uhr umbuchen?"
         self.partner.vorbereiten.return_value = {
             "status": "bestaetigung_noetig", "vorschlag_id": "opaque", "frage": self.question,
+            "frage_en": "Shall I rebook you free of charge on flight SPR 23 to Munich on 16 December 2026 at 19:30?",
         }
         response = await self.agent.vorbereiten(action, flight)
         self.partner.vorbereiten.assert_awaited_with(action, flight, "", "")
@@ -141,9 +142,9 @@ class TestHotline(IsolatedAsyncioTestCase):
 
     async def test_one_spoken_processing_notice_and_one_final_outcome(self):
         for question, answer, line, final in (
-            ("Soll ich Sie auf SPR 23 umbuchen?", "Ja, bitte.",
+            ("Soll ich Sie kostenlos auf Flug SPR 23 nach München am 16.12.2026 um 19:30 Uhr umbuchen?", "Ja, bitte.",
              "Die Buchung wird gerade bearbeitet, einen Moment bitte.", "unconfirmed"),
-            ("Shall I rebook you onto SPR 23?", "Yes, please.",
+            ("Shall I rebook you free of charge on flight SPR 23 to Munich on 16 December 2026 at 19:30?", "Yes, please.",
              "Your booking is being processed. One moment, please.", "success"),
         ):
             await self.offer()
@@ -299,6 +300,15 @@ class TestHotline(IsolatedAsyncioTestCase):
     async def test_unrelated_question_or_conditional_yes_cannot_authorize(self):
         for question, reply in [
             ("Soll ich einen Rückruf vereinbaren?", "Ja."),
+            ("Shall I prepare a rebooking for SPR 23?", "Yes, please."),
+            ("Soll ich Sie kostenlos auf Flug SPR 23 nach München am 16.12.2026 um 19:45 Uhr umbuchen?", "Ja."),
+            ("Soll ich Sie kostenlos auf Flug SPR 23 nach Frankfurt am 16.12.2026 um 19:30 Uhr umbuchen?", "Ja."),
+            ("Shall I rebook you free of charge on flight SPR 23 to Munich on 17 December 2026 at 19:30?", "Yes."),
+            ("Shall I rebook you free of charge on flight SPR 23 to Frankfurt on 16 December 2026 at 19:30?", "Yes."),
+            ("Shall I rebook you free of charge on flight SPR 23 to Munich on 16 December 2026 at 19:30? Is English OK?", "Yes."),
+            ("Shall I rebook you free of charge on flight SPR 23 to Munich on 16 December 2026 at 19:30?", "Yes, but only if it's free."),
+            ("Soll ich Sie kostenlos auf Flug SPR 23 nach München am 16.12.2026 um 19:30 Uhr umbuchen?", "Ja…"),
+            ("Soll ich Sie kostenlos auf Flug SPR 23 nach München am 16.12.2026 um 19:30 Uhr umbuchen?", "Nein."),
             ("Ich prüfe das für Sie.", "Ja."),
             ("Soll ich Sie auf SPR 23 umbuchen?", "Ja, aber was ist mit meinem Koffer?"),
             ("Soll ich Sie auf SPR 23 umbuchen?", "Ja, nur wenn es kostenlos ist."),

@@ -3,7 +3,6 @@ import re
 
 
 _ACTIONS = {
-    "umbuchung": r"umbuch|buchen|rebook|switch .*flight|move .*flight|book .*flight",
     "hotel": r"hotel|übernacht|overnight",
     # A question about eligibility or opening hours is not an offer to issue access.
     "lounge": (
@@ -11,23 +10,26 @@ _ACTIONS = {
         r"|\b(?:shall i|should i|may i|would you like me to) (?:arrange|issue|request|book|grant)"
         r"\b[^?.!]*\blounge (?:access|pass)\b[^?.!]*\?"
     ),
-    "bahn-gutschein": r"bahn|zug|rail|train",
     "rueckruf": r"rückruf|zurückruf|call.?back|call .*back",
 }
 
 
-def asks_about(action: str, speech: str, question: str) -> bool:
-    """A status announcement or a new, unrelated question cannot open consent."""
-    text = speech.casefold()
-    if action not in _ACTIONS or "?" not in text or not re.search(_ACTIONS[action], text):
-        return False
-    if action == "umbuchung":
-        # Delayed generations may read an older flight after the caller changed it.
-        numbers = r"\bs\s*p\s*r[\s-]*(\d+)\b"
-        expected = re.findall(numbers, question.casefold())
-        if expected and re.findall(numbers, text) != expected:
+def _readback(text: str) -> str:
+    """Tolerate typography and spacing, never discard itinerary or price terms."""
+    text = text.casefold().strip().replace("‑", "-")
+    text = re.sub(r"\bs\s*p\s*r[\s-]*(?=\d)", "spr ", text)
+    text = re.sub(r"\s+([?.:])", r"\1", text)
+    return " ".join(text.replace(",", " ").split())
+
+
+def asks_about(action: str, speech: str, question: str, question_en: str = "") -> bool:
+    """Only the complete prepared travel question can open a confirmation turn."""
+    if action in ("umbuchung", "bahn-gutschein"):
+        if speech.count("?") != 1 or not speech.rstrip().endswith("?"):
             return False
-    return True
+        return _readback(speech) in {_readback(question), _readback(question_en)}
+    text = speech.casefold()
+    return action in _ACTIONS and "?" in text and bool(re.search(_ACTIONS[action], text))
 
 
 # Constrain a positive response to short, explicit confirmations. A caller can
@@ -45,7 +47,7 @@ _CONFIRM = re.compile(
 
 
 def clear_consent(transcript: str) -> bool:
-    if "?" in transcript:
+    if any(mark in transcript for mark in ("?", "…", "...")):
         return False
     words = " ".join(re.findall(r"\w+", transcript.casefold()))
     return bool(_CONFIRM.fullmatch(words)) and words not in {"bitte", "please"}

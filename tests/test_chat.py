@@ -85,7 +85,7 @@ def test_chat_uses_opal_and_requires_a_reply_to_the_current_question(monkeypatch
             rt = agent.realtime_llm_session
             assert "fluege" in rt.tools.function_tools
 
-            question = "Soll ich Sie auf SPR 23 umbuchen?"
+            question = "Soll ich Sie kostenlos auf Flug SPR 23 nach München am 16.12.2026 um 19:30 Uhr umbuchen?"
             partner.vorbereiten.return_value = {
                 "status": "bestaetigung_noetig", "vorschlag_id": "opaque", "frage": question,
             }
@@ -352,7 +352,7 @@ def test_pending_booking_through_chat_with_one_submission(monkeypatch, airline, 
         turn = int(call_id) + 1
         rt = agents[0].realtime_llm_session
         await rt.on_response_begin(turn)
-        line = "Shall I rebook you onto SPR 23?" if turn == 6 else "Test response"
+        line = results[-1]["frage_en"] if turn == 6 else "Test response"
         await rt.on_text_fragment(line, turn)
         await rt.on_response_end(turn)
 

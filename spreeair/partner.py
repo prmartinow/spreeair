@@ -27,6 +27,9 @@ DESTINATIONS = {
     "AMS": "Amsterdam", "CPH": "Kopenhagen", "LIS": "Lissabon",
     "HAM": "Hamburg", "MUC": "München", "STR": "Stuttgart",
 }
+ENGLISH_CITIES = {
+    "CGN": "Cologne/Bonn", "CPH": "Copenhagen", "LIS": "Lisbon", "MUC": "Munich",
+}
 DOMESTIC = frozenset(
     "AGB BER BRE BWE CGN DRS DTM DUS ERF FDH FKB FMM FMO FRA GWT HAJ HAM HDF "
     "HHN KSF LBC LEJ MUC NRN NUE PAD RLG SCN STR ZQW".split()
@@ -654,6 +657,24 @@ class Partner:
         )
         return _Proposal(action, body, question, state, rules, flight, dest)
 
+    @classmethod
+    def _english_question(cls, proposal: _Proposal) -> str:
+        code = proposal.destination
+        flight = proposal.flight
+        if flight:
+            city = ENGLISH_CITIES.get(code, flight["zielName"])
+            departure = cls._departure(flight)
+            delay = ""
+            if flight["stat"] == "DLY":
+                minutes = flight.get("verspaetungMin")
+                delay = f", delayed by {minutes} minutes" if minutes else " (delayed)"
+            return (
+                f"Shall I rebook you free of charge on flight {flight['flugNr']} to {city} "
+                f"on {departure.day} {departure:%B %Y} at {departure:%H:%M}{delay}?"
+            )
+        city = ENGLISH_CITIES.get(code, DESTINATIONS.get(code, code))
+        return f"Shall I issue a train voucher to {city} instead of a flight?"
+
     @_tool
     async def vorbereiten(
         self, aktion: str, flug_id: str = "", grund: str = "", zusammenfassung: str = "",
@@ -664,9 +685,12 @@ class Partner:
             return _reply("Nur Lesezugriff. Keine Änderung möglich.", "nur_lesen", aktion=aktion)
         token = secrets.token_hex(4)
         self._pending = (token, proposal)
+        questions = {"frage": proposal.question}
+        if aktion in TRAVEL:
+            questions["frage_en"] = self._english_question(proposal)
         return _reply(
-            "Frage stellen und auf ausdrückliche Zustimmung warten. Noch nichts ausgeführt.",
-            "bestaetigung_noetig", aktion=aktion, vorschlag_id=token, frage=proposal.question,
+            "Nur die eine passende Frage wortgetreu stellen und auf Zustimmung warten. Noch nichts ausgeführt.",
+            "bestaetigung_noetig", aktion=aktion, vorschlag_id=token, **questions,
         )
 
     @_tool
