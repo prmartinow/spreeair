@@ -193,6 +193,8 @@ async def bridge(socket, factory, *, allow_writes=False, limit=270):
         fail("Die Verbindung ist fehlgeschlagen. Bitte versuche es erneut.")
     finally:
         stopped.set()
+        if agent is not None:
+            agent.disconnect()
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)

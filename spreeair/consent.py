@@ -10,10 +10,18 @@ _ACTIONS = {
 }
 
 
-def asks_about(action: str, speech: str) -> bool:
+def asks_about(action: str, speech: str, question: str) -> bool:
     """A status announcement or a new, unrelated question cannot open consent."""
     text = speech.casefold()
-    return bool(action in _ACTIONS and "?" in text and re.search(_ACTIONS[action], text))
+    if action not in _ACTIONS or "?" not in text or not re.search(_ACTIONS[action], text):
+        return False
+    if action == "umbuchung":
+        # Delayed generations may read an older flight after the caller changed it.
+        numbers = r"\bs\s*p\s*r[\s-]*(\d+)\b"
+        expected = re.findall(numbers, question.casefold())
+        if expected and re.findall(numbers, text) != expected:
+            return False
+    return True
 
 
 # Constrain a positive response to short, explicit confirmations. A caller can

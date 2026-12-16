@@ -76,6 +76,8 @@ Stand prüfen und bei Bedarf einen Rückruf anbieten. Ein angelegter Rückruf is
 keine Weiterleitung. Schließe mit dem bestätigten Ergebnis und dem nächsten Schritt.
 """.strip()
 
+PUBLIC_LOOKUPS = ("regeln", "lage")
+
 ToolCallback = Callable[[dict], Awaitable[None]]
 
 # Only these labels and the operation status reach the browser's progress feed.
@@ -99,8 +101,11 @@ class Hotline(Agent):
         self._model = model
         self._on_tool = on_tool
         self._proposal: str | None = None
+        self._state_lock = asyncio.Lock()
+        self._closed = False
         self._phase = "idle"
         self._action = ""
+        self._question = ""
         self._reply = ""
         self._transcribed = asyncio.Event()
 
@@ -111,7 +116,14 @@ class Hotline(Agent):
         realtime = cast(DeepslateRealtimeSession, self.realtime_llm_session)
         await realtime.speak_direct(GREETING)
 
+    def disconnect(self) -> None:
+        """Revoke pending consent before LiveKit drains any outstanding tools."""
+        self._closed = True
+        self._proposal = None
+        self._phase = "idle"
+
     async def on_exit(self) -> None:
+        self.disconnect()
         self.session.off("conversation_item_added", self._message)
         self.session.off("user_state_changed", self._turn)
         self.session.off("user_input_transcribed", self._transcript)
@@ -126,7 +138,9 @@ class Hotline(Agent):
     def _message(self, event: ConversationItemAddedEvent) -> None:
         item = event.item
         if self._proposal and item.type == "message" and item.role == "assistant":
-            asked = not item.interrupted and asks_about(self._action, item.text_content or "")
+            asked = not item.interrupted and asks_about(
+                self._action, item.text_content or "", self._question
+            )
             self._phase = "waiting" if asked else "idle"
 
     def _transcript(self, event: UserInputTranscribedEvent) -> None:
@@ -170,17 +184,27 @@ class Hotline(Agent):
             pass
 
     async def _run(self, name: str, operation: Callable[..., Awaitable[dict]], *args) -> str:
-        # A question or a change to the requested service invalidates any prior answer.
-        self._phase = "idle"
+        # Public, speculative reads must never change identity or consent.
+        if name in PUBLIC_LOOKUPS:
+            return await self._invoke(name, operation, *args)
+        async with self._state_lock:
+            self._phase = "idle"
+            if name in {"suche", "verifiziere", "vorbereiten"}:
+                self._proposal = None
+            return await self._invoke(name, operation, *args)
+
+    async def _invoke(self, name: str, operation: Callable[..., Awaitable[dict]], *args, **kwargs) -> str:
         await self._progress(name)
         try:
-            result = await operation(*args)
+            result = await operation(*args, **kwargs)
         except Exception:
             # Never include transport errors, URLs, credentials or passenger data.
             result = {"status": "unklar", "hinweis": "Ergebnis unklar. Nicht erneut ausführen."}
-        if result["status"] == "bestaetigung_noetig":
+        if name == "vorbereiten" and result["status"] == "bestaetigung_noetig":
             # Keep the one-use capability in this call, outside the model's context.
             result = result.copy()
+            self._action = args[0]
+            self._question = result["frage"]
             self._proposal = result.pop("vorschlag_id")
         await self._progress(name, result["status"], result.get("aktion", ""))
         return json.dumps(result, ensure_ascii=False)
@@ -188,13 +212,11 @@ class Hotline(Agent):
     @function_tool()
     async def suche(self, nachname: str, vorname: str) -> str:
         """Suche sofort mit Vor- und Nachnamen. Erst bei Fehlschlag buchstabieren lassen."""
-        self._proposal = None
         return await self._run("suche", self._partner.suche, nachname, vorname)
 
     @function_tool()
     async def verifiziere(self, geburtsjahr: int, wohnort: str = "") -> str:
         """Prüfe das selbst genannte vierstellige Geburtsjahr. Wohnort nur bei Mehrdeutigkeit."""
-        self._proposal = None
         return await self._run("verifiziere", self._partner.verifiziere, geburtsjahr, wohnort)
 
     @function_tool()
@@ -238,8 +260,6 @@ class Hotline(Agent):
             grund: Grund für einen gewünschten Rückruf.
             zusammenfassung: Anliegen und bisherige Schritte für den Rückruf, mindestens 20 Zeichen.
         """
-        self._proposal = None
-        self._action = aktion
         return await self._run(
             "vorbereiten", self._partner.vorbereiten, aktion, flug_id, grund, zusammenfassung
         )
@@ -247,8 +267,13 @@ class Hotline(Agent):
     @function_tool()
     async def bestaetigen(self, bestaetigt: bool) -> str:
         """Nur nach vollständiger Frage und neuer eindeutiger Antwort. true führt aus, false verwirft."""
-        # Opal can request this tool just before the final transcript arrives.
+        # Capture both before waiting. A late call must never confirm a newer offer.
         proposal, turn = self._proposal, self._transcribed
+        async with self._state_lock:
+            return await self._confirm(proposal, turn, bestaetigt)
+
+    async def _confirm(self, proposal: str | None, turn: asyncio.Event, bestaetigt: bool) -> str:
+        # Opal can request this tool just before the final transcript arrives.
         if proposal and bestaetigt and self._phase == "answered":
             try:
                 await asyncio.wait_for(turn.wait(), timeout=1.5)
@@ -256,15 +281,19 @@ class Hotline(Agent):
                 pass
         consent = (self._phase == "answered" and turn is self._transcribed
                    and turn.is_set() and clear_consent(self._reply))
-        if not proposal or proposal != self._proposal or (bestaetigt and not consent):
+        if self._closed or not proposal or proposal != self._proposal or (bestaetigt and not consent):
             await self._progress("bestaetigen", "fehler")
             return json.dumps({
                 "status": "fehler",
                 "hinweis": "Keine Freigabe. Neu vorbereiten, Frage vollständig vorlesen und "
                            "um ein separates „Ja, bitte“ oder „Yes, please“ bitten.",
             }, ensure_ascii=False)
-        proposal, self._proposal = self._proposal, None
-        return await self._run("bestaetigen", self._partner.bestaetigen, proposal, bestaetigt)
+        self._proposal = None
+        self._phase = "idle"
+        return await self._invoke(
+            "bestaetigen", self._partner.bestaetigen, proposal, bestaetigt,
+            still_confirmed=lambda: not self._closed and turn is self._transcribed,
+        )
 
 
 def _required(name: str) -> str:

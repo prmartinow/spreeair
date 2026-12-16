@@ -4,7 +4,7 @@ import asyncio
 import json
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import ANY, AsyncMock, Mock, patch
 
 import pytest
 
@@ -117,7 +117,7 @@ class TestHotline(IsolatedAsyncioTestCase):
         assert json.loads(await self.agent.bestaetigen(True))["status"] == "erfolg"
         assert self.progress.await_args.args[0]["outcome"] == "umbuchung"
         assert json.loads(await self.agent.bestaetigen(True))["status"] == "fehler"
-        self.partner.bestaetigen.assert_awaited_once_with("opaque", True)
+        self.partner.bestaetigen.assert_awaited_once_with("opaque", True, still_confirmed=ANY)
         assert "opaque" not in str(self.progress.await_args_list)
 
     async def test_follow_up_question_needs_a_new_confirmation(self):
@@ -125,10 +125,82 @@ class TestHotline(IsolatedAsyncioTestCase):
         self.readback()
         self.speech("listening", "speaking")
         self.speech("speaking", "listening")
+        self.transcribe("Und was kostet das?")
         self.partner.regeln.return_value = {"status": "ok"}
         await self.agent.regeln()
         assert json.loads(await self.agent.bestaetigen(True))["status"] == "fehler"
         self.partner.bestaetigen.assert_not_awaited()
+
+    async def test_only_public_lookups_preserve_an_active_confirmation_turn(self):
+        await self.offer()
+        self.readback()
+        self.speech("listening", "speaking")
+        self.partner.regeln.return_value = self.partner.lage.return_value = {"status": "ok"}
+        await asyncio.gather(self.agent.regeln(), self.agent.lage())
+        self.transcribe("Ja, bitte")
+        self.speech("speaking", "listening")
+        self.partner.bestaetigen.return_value = {"status": "erfolg", "aktion": "umbuchung"}
+        assert json.loads(await self.agent.bestaetigen(True))["status"] == "erfolg"
+        self.partner.bestaetigen.assert_awaited_once()
+
+    async def test_different_flight_readback_cannot_authorize(self):
+        await self.offer()
+        self.question = "Soll ich Sie auf SPR 27 umbuchen?"
+        self.readback()
+        self.speech("listening", "speaking")
+        self.speech("speaking", "listening")
+        self.transcribe("Ja, bitte")
+        assert json.loads(await self.agent.bestaetigen(True))["status"] == "fehler"
+        self.partner.bestaetigen.assert_not_awaited()
+
+    async def test_interruption_and_hangup_revoke_consent_during_preflight(self):
+        for interrupt in (lambda: self.speech("listening", "speaking"), self.agent.disconnect):
+            await self.offer()
+            self.readback()
+            self.speech("listening", "speaking")
+            self.speech("speaking", "listening")
+            self.transcribe("Ja, bitte")
+            checking, resume = asyncio.Event(), asyncio.Event()
+
+            async def check(token, decision, *, still_confirmed):
+                assert still_confirmed()
+                checking.set()
+                await resume.wait()
+                assert not still_confirmed()
+                return {"status": "fehler"}
+
+            self.partner.bestaetigen.side_effect = check
+            task = asyncio.create_task(self.agent.bestaetigen(True))
+            await asyncio.wait_for(checking.wait(), 1)
+            interrupt()
+            resume.set()
+            assert json.loads(await task)["status"] == "fehler"
+            assert not any("outcome" in e.args[0] for e in self.progress.await_args_list)
+
+    async def test_concurrent_confirmations_do_not_announce_success_early_or_repeat(self):
+        await self.offer()
+        self.readback()
+        self.speech("listening", "speaking")
+        self.speech("speaking", "listening")
+        self.transcribe("Yes, please")
+        started, finish = asyncio.Event(), asyncio.Event()
+
+        async def submit(*args, **kwargs):
+            started.set()
+            await finish.wait()
+            return {"status": "erfolg", "aktion": "umbuchung"}
+
+        self.partner.bestaetigen.side_effect = submit
+        first = asyncio.create_task(self.agent.bestaetigen(True))
+        await asyncio.wait_for(started.wait(), 1)
+        duplicate = asyncio.create_task(self.agent.bestaetigen(True))
+        await asyncio.sleep(0)
+        assert not any("outcome" in e.args[0] for e in self.progress.await_args_list)
+        finish.set()
+        assert json.loads(await first)["status"] == "erfolg"
+        assert json.loads(await duplicate)["status"] == "fehler"
+        self.partner.bestaetigen.assert_awaited_once()
+        assert sum("outcome" in e.args[0] for e in self.progress.await_args_list) == 1
 
     async def test_changed_offer_resets_turn_and_refusal_discards(self):
         await self.offer()
@@ -139,7 +211,7 @@ class TestHotline(IsolatedAsyncioTestCase):
         assert json.loads(await self.agent.bestaetigen(True))["status"] == "fehler"
         self.partner.bestaetigen.return_value = {"status": "abgebrochen"}
         assert json.loads(await self.agent.bestaetigen(False))["status"] == "abgebrochen"
-        self.partner.bestaetigen.assert_awaited_once_with("opaque", False)
+        self.partner.bestaetigen.assert_awaited_once_with("opaque", False, still_confirmed=ANY)
 
     async def test_failure_is_sanitized_and_telemetry_never_retries(self):
         self.partner.lage.side_effect = RuntimeError("sensitive transport error")
