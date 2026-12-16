@@ -4,14 +4,17 @@ import json
 import logging
 import re
 from contextlib import suppress
+from fractions import Fraction
 from time import monotonic, time
 
+import av
 from livekit import rtc
 from livekit.agents.voice import io
 from starlette.websockets import WebSocketDisconnect, WebSocketState
 
 INPUT_RATE = 16_000
 OUTPUT_RATE = 24_000
+PACKET_OUT = OUTPUT_RATE // 50 * 2  # 20 ms of PCM16
 PACKET = 640  # 20 ms, signed 16-bit mono
 log = logging.getLogger(__name__)
 
@@ -44,8 +47,9 @@ class Microphone(io.AudioInput):
 
 _SLOW_REQUEST = re.compile(
     r"(?:(?:(?:could|can|would) you )?(?:please )?"
-    r"(?:(?:say|repeat|speak|read) (?:it |that |this )?)?(?:a bit )?(?:more slowly|slower)(?: please)?"
-    r"|(?:(?:können|könnten) sie )?(?:das |noch ?mal |etwas |ein bisschen |bitte ){0,5}"
+    r"(?:(?:say|repeat|speak|read) (?:it |that |this |the (?:number|code|time) )?)?"
+    r"(?:again )?(?:a (?:little|bit) )?(?:more slowly|slower)(?: please)?"
+    r"|(?:(?:können|könnten) sie )?(?:das |die nummer |den code |noch ?mal |etwas |ein bisschen |bitte ){0,5}"
     r"langsamer(?: bitte| sprechen| wiederholen| sagen){0,2})"
 )
 
@@ -59,6 +63,8 @@ class ReplyPacing:
     def reset(self):
         self.remaining = self.quiet = 0
         self.heard_speech = False
+        self._tempo = None
+        self._leading = bytearray()
 
     def request(self, text):
         self.reset()
@@ -66,8 +72,53 @@ class ReplyPacing:
         if _SLOW_REQUEST.fullmatch(words):
             self.remaining = 5
 
+    def render(self, pcm):
+        """Keep ordinary replies byte-identical. Slow even uninterrupted speech on a repeat."""
+        if self._tempo is None and not self.remaining:
+            yield from self.packets(pcm)
+            return
+        if self._tempo is None:
+            # Very short sounds can be shorter than the filter window. Pass those
+            # through unchanged at flush, otherwise start after 60 ms of input.
+            self._leading.extend(pcm)
+            if len(self._leading) < 3 * PACKET_OUT:
+                return
+            pcm = bytes(self._leading)
+            self._leading.clear()
+            graph = av.filter.Graph()
+            graph.threads = 1
+            source = graph.add_abuffer(sample_rate=OUTPUT_RATE, format="s16", layout="mono",
+                                       time_base=Fraction(1, OUTPUT_RATE))
+            tempo = graph.add("atempo", "0.86")
+            source.link_to(tempo)
+            tempo.link_to(graph.add("abuffersink"))
+            graph.configure()
+            self._tempo = graph
+        for part in self.packets(pcm):
+            frame = av.AudioFrame(format="s16", layout="mono", samples=len(part) // 2)
+            frame.sample_rate = OUTPUT_RATE
+            frame.planes[0].update(part)
+            self._tempo.push(frame)
+            yield from self._drain()
+
+    def _drain(self):
+        while True:
+            try:
+                output = self._tempo.pull()
+            except (av.error.BlockingIOError, av.error.EOFError):
+                return
+            yield bytes(output.planes[0])[:output.samples * 2]
+
+    def finish(self):
+        if self._tempo is not None:
+            self._tempo.push(None)
+            yield from self._drain()
+        elif self._leading:
+            yield bytes(self._leading)
+        self.reset()
+
     def packets(self, pcm):
-        size = OUTPUT_RATE // 50 * 2
+        size = PACKET_OUT
         for offset in range(0, len(pcm), size):
             part = pcm[offset:offset + size]
             if self.remaining:
@@ -97,6 +148,7 @@ class Speaker(io.AudioOutput):
         self._timer = None
         self._generation = 0
         self.pacing = ReplyPacing()
+        self._playing = None
 
     async def capture_frame(self, frame):
         if frame.sample_rate != OUTPUT_RATE or frame.num_channels != 1:
@@ -104,24 +156,34 @@ class Speaker(io.AudioOutput):
         gen = self._generation
         if self._timer:
             await self.wait_for_playout()
-        for part in self.pacing.packets(frame.data.tobytes()):
+        if gen != self._generation:
+            return
+        if self._playing is None:
+            await super().capture_frame(frame)
+            # Later transcripts affect the next segment, never the active filter.
+            self._playing, self.pacing = self.pacing, ReplyPacing()
+        for part in self._playing.render(frame.data.tobytes()):
             ahead = self._until - monotonic() - 0.10
             if ahead > 0:
                 await asyncio.sleep(ahead)
             if gen != self._generation:
                 return
-            if not self._duration:
-                await super().capture_frame(frame)
-                self._start = monotonic()
-                self.on_playback_started(created_at=time())
-            seconds = len(part) / (OUTPUT_RATE * 2)
-            self._until = max(monotonic(), self._until) + seconds
-            self._duration += seconds
-            self.emit_packet(part)
+            self._send(part)
+
+    def _send(self, part):
+        if not self._duration:
+            self._start = monotonic()
+            self.on_playback_started(created_at=time())
+        seconds = len(part) / (OUTPUT_RATE * 2)
+        self._until = max(monotonic(), self._until) + seconds
+        self._duration += seconds
+        self.emit_packet(part)
 
     def flush(self):
-        if self._duration:
-            self.pacing.reset()
+        if self._playing is not None:
+            for part in self._playing.finish():
+                self._send(part)
+            self._playing = None
         super().flush()
         if self._duration and self._timer is None:
             self._timer = asyncio.get_running_loop().call_later(
@@ -142,9 +204,13 @@ class Speaker(io.AudioOutput):
 
     def clear_buffer(self):
         self._generation += 1
-        self.pacing.reset()
+        buffered = self._playing is not None and not self._duration
+        self._playing = None
         super().flush()
-        self._finish(True)
+        if buffered:
+            self.on_playback_finished(playback_position=0, interrupted=True)
+        else:
+            self._finish(True)
         self.emit_packet({"type": "clear"})
 
 
@@ -172,6 +238,17 @@ async def read_chat(socket, agent, emit):
         await agent.send_text(text.strip(), reply)
 
 
+def _queue_packet(packets, msg):
+    if isinstance(msg, dict) and msg.get("type") == "clear":
+        # A slow socket may still have the interrupted reply in its send queue.
+        # Keep transcripts and receipts in order and discard only obsolete PCM.
+        for _ in range(packets.qsize()):
+            queued = packets.get_nowait()
+            if not isinstance(queued, bytes):
+                packets.put_nowait(queued)
+    packets.put_nowait(msg)
+
+
 async def bridge(socket, factory, *, allow_writes=False, limit=270, text_only=False,
                  language="en"):
     """One bounded, private session per connection. Never log messages or raw errors."""
@@ -186,7 +263,7 @@ async def bridge(socket, factory, *, allow_writes=False, limit=270, text_only=Fa
         if stopped.is_set():
             return
         try:
-            packets.put_nowait(msg)
+            _queue_packet(packets, msg)
         except asyncio.QueueFull:
             fail("Die Verbindung ist zu langsam. Bitte ruf erneut an.")
 

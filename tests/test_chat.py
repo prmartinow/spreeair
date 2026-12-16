@@ -637,3 +637,70 @@ def test_callback_requires_its_own_question_and_receipt(monkeypatch, airline, la
             await agent.aclose()
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("language,request_text,next_turn", [
+    ("en", "Could you say that more slowly?", "What does this mean?"),
+    ("de", "Bitte etwas langsamer.", "Was heißt das?"),
+])
+def test_one_slow_reply_through_voice_bridge(monkeypatch, airline, draining_bridge, language,
+                                             request_text, next_turn):
+    """Drive the provider's final transcript and measure the actual browser PCM."""
+    from array import array
+    from math import pi, sin
+    from starlette.testclient import TestClient
+    from spreeair.live_app import make_app
+
+    monkeypatch.setenv("DEEPSLATE_HOSTED_VOICE_ID", "fixture")
+    code = secrets.token_urlsafe(24)
+    monkeypatch.setenv("SPREEAIR_PUBLIC_HOST", "hotline.example")
+    monkeypatch.setenv("SPREEAIR_CODE_SHA256", hashlib.sha256(code.encode()).hexdigest())
+    tone = array("h", (int(11000 * sin(2 * pi * 440 * i / 24000)) for i in range(9600))).tobytes()
+    prompts = iter([request_text, next_turn])
+
+    async def microphone(session, audio, rate, channels):
+        rt = session._listener
+        text = next(prompts)
+        turn = 1 if text == request_text else 2
+        await rt.on_vad_state_event("SPEECH_STARTING", "SPEECH", 0, turn)
+        await rt.on_user_transcription(text, language, turn)
+        await rt.on_vad_state_event("SPEECH_ENDING", "SILENCE", 20, turn)
+        await asyncio.sleep(0)
+        line = "SPR 23" if turn == 1 else ("Flugnummer" if language == "de" else "Flight number")
+        await rt.on_response_begin(turn)
+        await rt.on_text_fragment(line, turn)
+        await rt.on_audio_chunk(tone, 24000, 1, line, turn)
+        await rt.on_model_speech_progress(turn, line, len(tone), True)
+        await rt.on_response_end(turn)
+
+    monkeypatch.setattr(DeepslateSession, "send_audio", microphone)
+    monkeypatch.setattr(DeepslateSession, "send_direct_speech", AsyncMock())
+    origin = "https://hotline.example"
+    headers = {"origin": origin}
+    run, finished = draining_bridge
+    with TestClient(make_app(run, hotline.create_session), base_url=origin) as http:
+        assert http.post("/live/login", headers=headers, data={"code": code}, follow_redirects=False).status_code == 303
+        with http.websocket_connect("wss://hotline.example/live/api/live/" + language, headers=headers) as ws:
+            assert ws.receive_json()["type"] == "ready"
+            for prompt in [request_text, next_turn]:
+                ws.send_bytes(bytes(640))
+                pcm = bytearray()
+                heard = []
+                for _ in range(60):
+                    event = ws.receive()
+                    if "bytes" in event:
+                        pcm.extend(event["bytes"])
+                        continue
+                    message = json.loads(event["text"])
+                    if message.get("role") == "user":
+                        heard.append(message["text"])
+                    if message.get("role") == "assistant":
+                        break
+                assert heard == [prompt]
+                if prompt == request_text:
+                    assert 1.10 < len(pcm) / len(tone) < 1.22
+                else:
+                    assert pcm == tone
+            ws.close()
+            assert finished.wait(3)
+    airline[0].bestaetigen.assert_not_awaited()

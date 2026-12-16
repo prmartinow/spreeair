@@ -341,14 +341,17 @@ def test_slow_repeat_can_be_interrupted_without_replaying_old_audio():
         packets = []
         speaker = Speaker(packets.append)
         tone = b"\x00\x40" * 480
-        pcm = tone + bytes(960 * 5) + tone
+        # A negative final tone must never reach the caller after interruption.
+        pcm = tone + bytes(960 * 5) + b"\x00\xc0" * 480
         frame = rtc.AudioFrame(pcm, 24000, 1, len(pcm) // 2)
         speaker.pacing.request("Bitte etwas langsamer.")
         task = asyncio.create_task(speaker.capture_frame(frame))
         await asyncio.sleep(.035)
         speaker.clear_buffer()
         await task
-        assert packets[-1] == {"type": "clear"} and packets.count(tone) == 1
+        assert packets[-1] == {"type": "clear"}
+        played = memoryview(b"".join(packets[:-1])).cast("h")
+        assert max(played) > 12000 and min(played) >= 0
         packets.clear()
         await speaker.capture_frame(frame)
         speaker.flush()
@@ -357,3 +360,70 @@ def test_slow_repeat_can_be_interrupted_without_replaying_old_audio():
         assert result.playback_position == pytest.approx(.14)
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("request_text", [
+    "Could you say that more slowly?", "Bitte etwas langsamer.",
+    "Can you repeat the code a little slower?", "Könnten Sie die Nummer bitte langsamer sagen?",
+])
+def test_unbroken_speech_slows_without_lowering_pitch(request_text):
+    pytest.importorskip("livekit.agents")
+    from array import array
+    from math import pi, sin
+    from spreeair.stream import OUTPUT_RATE, ReplyPacing
+
+    sound = array("h", (int(12000 * sin(2 * pi * 440 * i / OUTPUT_RATE))
+                        for i in range(OUTPUT_RATE))).tobytes()
+    pacing = ReplyPacing()
+    pacing.request(request_text)
+    parts = []
+    for pos in range(0, len(sound), 960):
+        parts.extend(pacing.render(sound[pos:pos + 960]))
+        if pos == 4 * 960:
+            assert parts  # Playout begins before an entire utterance is buffered.
+    parts.extend(pacing.finish())
+    repeat = memoryview(b"".join(parts)).cast("h")
+    assert len(repeat) / OUTPUT_RATE == pytest.approx(1 / .86, abs=.03)
+    middle = repeat[2400:-2400]
+    cycles = sum(a < 0 <= b for a, b in zip(middle, middle[1:]))
+    assert cycles * OUTPUT_RATE / len(middle) == pytest.approx(440, abs=3)
+    assert b"".join(pacing.render(sound)) == sound
+
+
+def test_tiny_repeat_and_interruption_during_filter_startup():
+    pytest.importorskip("livekit.agents")
+    from livekit import rtc
+    from spreeair.stream import Speaker
+
+    async def run():
+        packets = []
+        speaker = Speaker(packets.append)
+        pcm = bytes(960)
+        frame = rtc.AudioFrame(pcm, 24000, 1, 480)
+        speaker.pacing.request("Slower please")
+        await speaker.capture_frame(frame)
+        speaker.clear_buffer()
+        result = await asyncio.wait_for(speaker.wait_for_playout(), .5)
+        assert result.interrupted and result.playback_position == 0
+        assert packets == [{"type": "clear"}]
+        speaker.pacing.request("Bitte langsamer")
+        await speaker.capture_frame(frame)
+        speaker.flush()
+        result = await asyncio.wait_for(speaker.wait_for_playout(), .5)
+        assert not result.interrupted and result.playback_position == .02
+        assert packets == [{"type": "clear"}, pcm]
+
+    asyncio.run(run())
+
+
+def test_barge_in_discards_queued_speech_but_keeps_transcripts_and_receipts():
+    pytest.importorskip("livekit.agents")
+    from spreeair.stream import _queue_packet
+
+    packets = asyncio.Queue(maxsize=4)
+    transcript = {"type": "transcript", "role": "user", "text": "Wait"}
+    receipt = {"type": "tool", "outcome": "umbuchung"}
+    clear = {"type": "clear"}
+    for packet in [b"first", transcript, b"second", receipt, clear, b"new reply"]:
+        _queue_packet(packets, packet)
+    assert [packets.get_nowait() for _ in range(4)] == [transcript, receipt, clear, b"new reply"]
