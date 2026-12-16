@@ -78,8 +78,7 @@ def make_app(run, factory, *, writable=False):
     @app.websocket("/live/api/live")
     async def voice(socket: WebSocket):
         # Starlette's HTTP middleware does not run on a WebSocket handshake.
-        token = socket.cookies.get(gate.cookie)
-        expiry = gate.sessions.get(token, 0)
+        expiry = gate.session_expiry(socket.headers)
         if (socket.scope["scheme"] != "wss" or socket.headers.getlist("host") != [gate.host]
                 or socket.headers.getlist("origin") != [f"https://{gate.host}"]
                 or expiry <= monotonic() or socket.url.query):

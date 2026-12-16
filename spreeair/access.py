@@ -53,13 +53,24 @@ class _Gate:
         self.digest = digest
         self.public_path = public_path
         self.cookie = "__Host-spreeair" if public_path == "/" else "__Secure-spreeair"
-        # Nested requests also carry the rehearsal cookie. Keep the names distinct.
-        if mount:
-            self.cookie += "-" + mount.lstrip("/")
         self.sessions = OrderedDict()
         self.logins = deque()
         self.failures = deque()
         self.transcriptions = deque()
+
+    def session_expiry(self, headers):
+        # The gateway forwards a single cookie name. Browsers scope its values
+        # by path and send the more specific path first. A dict loses duplicates.
+        for header in headers.getlist("cookie"):
+            for pair in header.split(";"):
+                name, _, token = pair.strip().partition("=")
+                if name != self.cookie:
+                    continue
+                expiry = self.sessions.get(token, 0)
+                if expiry > monotonic():
+                    return expiry
+                self.sessions.pop(token, None)
+        return 0
 
     def _prompt(self, message="", status=200):
         # Only fixed messages appear here. The entry code is never reflected.
@@ -123,9 +134,7 @@ class _Gate:
         if path == self.mount + "/login":
             return await self.login(request)
 
-        token = request.cookies.get(self.cookie)
-        if self.sessions.get(token, 0) <= monotonic():
-            self.sessions.pop(token, None)
+        if not self.session_expiry(request.headers):
             if path == self.mount + "/" and request.method in {"GET", "HEAD"}:
                 return self._prompt()
             return JSONResponse({"detail": "Enter the demo code again."}, status_code=401)

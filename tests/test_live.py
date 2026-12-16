@@ -57,7 +57,10 @@ def test_separate_competition_gate(client):
 
 
 @pytest.mark.parametrize("live_first", [False, True])
-def test_rehearsal_and_hotline_share_browser_without_shadowing_sessions(monkeypatch, live_first):
+@pytest.mark.parametrize("filter_cookies", [False, True])
+def test_rehearsal_and_hotline_share_browser_without_shadowing_sessions(
+    monkeypatch, live_first, filter_cookies,
+):
     code = secrets.token_urlsafe(24)
     prefix = "/demo/"
     live = prefix + "live/"
@@ -77,6 +80,14 @@ def test_rehearsal_and_hotline_share_browser_without_shadowing_sessions(monkeypa
         # Both services see the path after the shared public prefix is stripped.
         path = scope["path"].removeprefix(prefix.rstrip("/"))
         app = hotline if path.startswith("/live/") else rehearsal
+        if filter_cookies:
+            headers = [(k, v) for k, v in scope["headers"] if k != b"cookie"]
+            cookies = (pair.strip() for k, value in scope["headers"] if k == b"cookie"
+                       for pair in value.split(b";"))
+            allowed = next((p for p in cookies if p.startswith(b"__Secure-spreeair=")), None)
+            if allowed:
+                headers.append((b"cookie", allowed))
+            scope = {**scope, "headers": headers}
         await app({**scope, "path": path, "raw_path": path.encode()}, receive, send)
 
     http = TestClient(proxy, base_url=ORIGIN, follow_redirects=False)
