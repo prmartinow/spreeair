@@ -70,3 +70,7 @@ NODE_PATH="$PWD/.browser/node_modules" node tests/voice.cjs
 - [DM Sans](https://github.com/googlefonts/dm-fonts) by the DM Sans Project Authors, [SIL Open Font License 1.1](web/DM-Sans-LICENSE.txt).
 - [Vosk small US English 0.15](https://alphacephei.com/vosk/models) by Alpha Cephei.
 - [Piper en_US-ljspeech-medium](https://huggingface.co/rhasspy/piper-voices/tree/58a8b9408e89ae616f72cdef2df05ebce43aa58d/en/en_US/ljspeech/medium), trained on the [LJ Speech Dataset](https://keithito.com/LJ-Speech-Dataset/).
+
+## Phonic 1.1
+
+See the [three-turn voice check](docs/phonic.md) for a free local preflight and an optional metered speech-to-speech call.
