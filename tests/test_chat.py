@@ -711,3 +711,25 @@ def test_one_slow_reply_through_voice_bridge(monkeypatch, airline, draining_brid
             ws.close()
             assert finished.wait(3)
     airline[0].bestaetigen.assert_not_awaited()
+
+
+def test_draft_activity_never_goes_to_the_model_or_counts_as_consent():
+    socket, agent, emit, activity = AsyncMock(), AsyncMock(), Mock(), Mock()
+    socket.receive.side_effect = [
+        {"type": "websocket.receive", "text": '{"typing":true}'},
+        {"type": "websocket.disconnect"},
+    ]
+    asyncio.run(read_chat(socket, agent, emit, activity))
+    activity.touch.assert_called_once_with()
+    emit.assert_not_called()
+    agent.send_text.assert_not_awaited()
+
+
+@pytest.mark.parametrize("text", ['{"typing":1}', '{"typing":true,"text":"yes"}'])
+def test_invalid_draft_signal_is_rejected(text):
+    socket, agent, activity = AsyncMock(), AsyncMock(), Mock()
+    socket.receive.return_value = {"type": "websocket.receive", "text": text}
+    with pytest.raises(ValueError):
+        asyncio.run(read_chat(socket, agent, Mock(), activity))
+    activity.touch.assert_not_called()
+    agent.send_text.assert_not_awaited()

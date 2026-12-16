@@ -3,6 +3,7 @@ import asyncio
 import json
 import logging
 import re
+from collections import Counter
 from contextlib import suppress
 from fractions import Fraction
 from time import monotonic, time
@@ -12,12 +13,55 @@ from livekit import rtc
 from livekit.agents.voice import io
 from starlette.websockets import WebSocketDisconnect, WebSocketState
 
+IDLE_SECONDS = 10
 INPUT_RATE = 16_000
 OUTPUT_RATE = 24_000
 NATURAL_TEMPO = 1.10
 PACKET_OUT = OUTPUT_RATE // 50 * 2  # 20 ms of PCM16
 PACKET = 640  # 20 ms, signed 16-bit mono
 log = logging.getLogger(__name__)
+
+
+class Activity:
+    """One server-side idle clock per connection, independent of browser timers."""
+
+    def __init__(self):
+        self.now = asyncio.get_running_loop().time
+        self.tools = Counter()
+        self.speaking = False
+        self.touch()
+
+    def touch(self):
+        self.deadline = self.now() + IDLE_SECONDS
+
+    def voice_state(self, event):
+        if event.new_state == "speaking" or self.speaking:
+            self.speaking = event.new_state == "speaking"
+            self.touch()
+
+    def microphone(self, pcm):
+        # Continuous silent frames, muted tabs and background noise are not turns.
+        if self.speaking and any(abs(sample) > 180 for sample in memoryview(pcm).cast("h")):
+            self.touch()
+
+    def tool(self, event):
+        name, status = event["name"], event["status"]
+        if status == "started":
+            self.tools[name] += 1
+        elif status == "processing":
+            self.tools[name] = max(1, self.tools[name])
+        elif self.tools[name] > 1:
+            self.tools[name] -= 1
+        else:
+            self.tools.pop(name, None)
+        self.touch()
+
+    async def wait(self):
+        while True:
+            remaining = self.deadline - self.now()
+            if remaining <= 0 and not self.tools:
+                return
+            await asyncio.sleep(remaining if remaining > 0 else IDLE_SECONDS)
 
 
 class Microphone(io.AudioInput):
@@ -28,7 +72,7 @@ class Microphone(io.AudioInput):
     async def __anext__(self):
         return rtc.AudioFrame(await self.frames.get(), INPUT_RATE, 1, PACKET // 2)
 
-    async def read(self, socket):
+    async def read(self, socket, activity):
         # Catch up from short bursts, never spool a stale conversation.
         available = 50
         last = monotonic()
@@ -42,6 +86,7 @@ class Microphone(io.AudioInput):
             last = now
             if data is None or len(data) != PACKET or available < 0:
                 raise ValueError("Invalid microphone stream")
+            activity.microphone(data)
             async with asyncio.timeout(1):
                 await self.frames.put(data)
 
@@ -228,7 +273,7 @@ class Speaker(io.AudioOutput):
         self.emit_packet({"type": "clear"})
 
 
-async def read_chat(socket, agent, emit):
+async def read_chat(socket, agent, emit, activity=None):
     """Treat typed messages as user input only. Reject binary audio and tool directives."""
     budget, last = 4, monotonic()
     while True:
@@ -237,11 +282,17 @@ async def read_chat(socket, agent, emit):
             return
         raw = event.get("text")
         now = monotonic()
-        budget = min(4, budget + now - last) - 1
-        last = now
-        if not raw or len(raw) > 5000 or budget < 0:
+        if not raw or len(raw) > 5000:
             raise ValueError("Invalid chat frame")
         msg = json.loads(raw)
+        typing = isinstance(msg, dict) and len(msg) == 1 and msg.get("typing") is True
+        budget = min(4, budget + now - last) - (.25 if typing else 1)
+        last = now
+        if budget < 0:
+            raise ValueError("Too many chat frames")
+        if typing and activity is not None:
+            activity.touch()
+            continue
         if not isinstance(msg, dict) or set(msg) != {"text", "replyTo"}:
             raise ValueError("Invalid chat input")
         text, reply = msg["text"], msg["replyTo"]
@@ -272,10 +323,14 @@ async def bridge(socket, factory, *, allow_writes=False, limit=270, text_only=Fa
     error = None
     session = agent = None
     tasks = set()
+    activity = Activity()
+    paused = False
 
     def emit(msg):
         if stopped.is_set():
             return
+        if isinstance(msg, bytes) or msg.get("type") == "transcript":
+            activity.touch()
         try:
             _queue_packet(packets, msg)
         except asyncio.QueueFull:
@@ -287,6 +342,7 @@ async def bridge(socket, factory, *, allow_writes=False, limit=270, text_only=Fa
         stopped.set()
 
     async def tool(event):
+        activity.tool(event)
         msg = {"type": "tool", "name": event["name"], "status": event["status"],
                "text": event["message"]}
         if "outcome" in event:
@@ -333,6 +389,7 @@ async def bridge(socket, factory, *, allow_writes=False, limit=270, text_only=Fa
             session.input.audio = mic
             session.output.audio = speaker
             session.on("user_input_transcribed", user)
+            session.on("user_state_changed", activity.voice_state)
         session.on("conversation_item_added", conversation)
         session.on("agent_state_changed", lambda e: emit({"type": "state", "state": e.new_state}))
         session.on("close", lambda _: stopped.set())
@@ -344,9 +401,9 @@ async def bridge(socket, factory, *, allow_writes=False, limit=270, text_only=Fa
 
             async def read():
                 if mic is not None:
-                    return await mic.read(socket)
+                    return await mic.read(socket, activity)
                 await ready.wait()
-                await read_chat(socket, agent, emit)
+                await read_chat(socket, agent, emit, activity)
 
             reader = asyncio.create_task(read())
             closed = asyncio.create_task(stopped.wait())
@@ -366,9 +423,12 @@ async def bridge(socket, factory, *, allow_writes=False, limit=270, text_only=Fa
                         emit({"type": "transcript", "role": "assistant", "text": welcome})
                     ready.set()
                     writer = asyncio.create_task(write())
-                    tasks.add(writer)
-                    done, _ = await asyncio.wait([reader, writer, closed],
+                    activity.touch()
+                    idle = asyncio.create_task(activity.wait())
+                    tasks.update([writer, idle])
+                    done, _ = await asyncio.wait([reader, writer, closed, idle],
                                                  return_when=asyncio.FIRST_COMPLETED)
+                    paused = idle in done and not stopped.is_set() and reader not in done
             for task in done:
                 task.result()
     except TimeoutError:
@@ -389,7 +449,8 @@ async def bridge(socket, factory, *, allow_writes=False, limit=270, text_only=Fa
                 and socket.application_state == WebSocketState.CONNECTED):
             with suppress(Exception):
                 async with asyncio.timeout(1):
-                    await socket.send_json({"type": "error", "message": error} if error else {"type": "end"})
+                    await socket.send_json({"type": "error", "message": error} if error else
+                                           {"type": "idle" if paused else "end"})
         if speaker is not None:
             speaker.clear_buffer()
         for resource in (session, agent):

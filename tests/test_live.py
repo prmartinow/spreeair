@@ -464,3 +464,42 @@ def test_natural_speech_preserves_pitch_and_tail_and_relaxes_for_realtime_input(
         assert .96 < len(b"".join(packets)) / len(tone) < 1.02
 
     asyncio.run(run())
+
+
+def test_idle_clock_tracks_real_speech_and_pending_operations_independently():
+    pytest.importorskip("livekit.agents")
+    from types import SimpleNamespace
+    from spreeair.stream import Activity, IDLE_SECONDS
+
+    async def run():
+        assert IDLE_SECONDS == 10
+        a, b = Activity(), Activity()
+        now = 0.0
+        a.now = b.now = lambda: now
+        a.touch()
+        b.touch()
+        now = 9.0
+        a.microphone(bytes(640))
+        a.microphone(b"\x00\x40" * 320)  # No speech detected.
+        assert a.deadline == 10
+        a.voice_state(SimpleNamespace(new_state="speaking"))
+        now = 16.0
+        a.microphone(b"\x00\x40" * 320)
+        assert a.deadline == 26 and b.deadline == 10
+        await asyncio.wait_for(b.wait(), .1)
+        now = 18.0
+        a.voice_state(SimpleNamespace(new_state="listening"))
+        now = 23.0
+        a.microphone(bytes(640))
+        assert a.deadline == 28
+        a.tool({"name": "bestaetigen", "status": "started"})
+        a.tool({"name": "bestaetigen", "status": "processing"})
+        now += 25
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(a.wait(), .02)
+        a.tool({"name": "bestaetigen", "status": "unconfirmed"})
+        assert a.deadline == 58
+        now = 58.0
+        await asyncio.wait_for(a.wait(), .1)
+
+    asyncio.run(run())
