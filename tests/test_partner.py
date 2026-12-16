@@ -222,6 +222,33 @@ class TestPartner(IsolatedAsyncioTestCase):
         assert (await self.api.vorbereiten("bahn-gutschein"))["status"] == "fehler"
         assert len(self.posts) == 1
 
+    async def test_created_voucher_and_callback_require_real_receipts(self):
+        await self.verify()
+        self.post_code = 201
+        token = await self.offer("bahn-gutschein")
+        assert (await self.api.bestaetigen(token, True))["beleg"] == {"gutscheinId": "B-2"}
+        token = await self.offer("rueckruf", grund="Frage", zusammenfassung="Ersatzverbindung telefonisch klären.")
+        assert (await self.api.bestaetigen(token, True))["beleg"] == {"rueckrufId": "R-2"}
+        assert len(self.posts) == 2
+
+    async def test_created_without_voucher_receipt_is_unresolved(self):
+        await self.verify()
+        self.post_code = 201
+        self.responses["bahn-gutschein"] = {"status": "OK"}
+        result = await self.api.bestaetigen(await self.offer("bahn-gutschein"), True)
+        assert result["status"] == "unklar" and "beleg" not in result
+
+    async def test_access_error_does_not_remove_flight_for_other_calls(self):
+        self.update_passenger = False
+        for code in (401, 403):
+            self.post_code = code
+            (first, a), (second, _) = await self.parallel_offers(action="umbuchung")
+            result = await first.bestaetigen(a, True)
+            assert result["status"] == "fehler" and result["http_status"] == code
+            assert (await first.bestaetigen(a, True))["status"] == "fehler"
+            assert (await second.flug("F-23"))["verfuegbar"]
+        assert len(self.posts) == 2
+
     async def test_conflict_requires_another_offer(self):
         await self.verify()
         self.post_code = 409
@@ -508,7 +535,8 @@ class TestPartner(IsolatedAsyncioTestCase):
         for code, response in (
             (200, {"status": "OK", "neuerFlug": "SPR 23", "error": "failed"}),
             (200, {"status": "OK", "neuerFlug": "SPR 24"}),
-            (200, {"status": "ABGELEHNT"}), (200, {}), (202, self.responses["umbuchung"]),
+            (200, {"status": "ABGELEHNT"}), (200, {}), (201, self.responses["umbuchung"]),
+            (202, self.responses["umbuchung"]),
             (503, {}),
         ):
             self.person.update(status="GESTRANDET", aktuellerFlug=None)
@@ -518,7 +546,7 @@ class TestPartner(IsolatedAsyncioTestCase):
             result = await self.api.bestaetigen(await self.offer(), True)
             assert result["status"] == "unklar" and "beleg" not in result
             assert (await self.api.vorbereiten("umbuchung", "F-23"))["status"] == "fehler"
-        assert len(self.posts) == 6
+        assert len(self.posts) == 7
 
     async def test_rail_refreshes_inventory_rules_and_notices_and_reasks_after_seat_loss(self):
         reads = []

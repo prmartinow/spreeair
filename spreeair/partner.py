@@ -616,7 +616,9 @@ class Partner:
             response = await self._client.post(action, json=proposal.body)
             if 400 <= response.status_code < 500 and response.status_code != 408:
                 held.remove(action)
-                if response.status_code != 429:
+                # A conflict rejects this offer. Access and validation errors do
+                # not establish that the choice is unavailable to other callers.
+                if response.status_code == 409:
                     self._bookings.rejected.add((pid, action, proposal.body.get("flugId", "")))
                 return _reply(
                     self._backoff(response) if response.status_code == 429 else
@@ -624,7 +626,7 @@ class Partner:
                     "Andere Option oder Rückruf anbieten, neu bestätigen lassen. Nicht wiederholen.",
                     "fehler", aktion=action, http_status=response.status_code,
                 )
-            if response.status_code == 200:
+            if response.status_code == 200 or (not proposal.flight and response.status_code == 201):
                 data = _json(response)
         except httpx.HTTPError:
             pass
