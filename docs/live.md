@@ -10,12 +10,25 @@ The browser streams 20 ms frames of signed 16-bit mono audio at 16 kHz over a sa
 
 The agent uses the team's partner API. It can read the strike rules, announcements, passenger record and available flights. Verification requires a matching first name, surname and year of birth. Ambiguity can require a city. The tools omit private identity fields from the response to the model.
 
-1. Prepare one rebooking, hotel, domestic train voucher or callback. A pending proposal holds the request and a snapshot of its conditions.
+1. Prepare one rebooking, hotel, domestic train voucher, lounge pass or callback. A pending proposal holds the request and a snapshot of its conditions.
 2. Ask the caller. The backend checks for an uninterrupted question about that service, a new completed turn and a short affirmative final transcript. A question, silence or conditional answer does not qualify. If unclear, repeat the question and ask for “Ja, bitte” or “Yes, please”.
 3. Recheck the passenger, rules and availability before submitting. The proposal can be used once. Changes to the offer require new consent.
 4. Check the passenger record for a rebooking. Other services require a matching receipt. Missing evidence leaves the result unresolved. Do not retry an uncertain request. Check the Desk and arrange help.
 
 The transcript checks complement the model's interpretation. They cannot guarantee accurate speech recognition. Duplicate suppression is per call. After a disconnect, check the airline record before making another request.
+
+## Strike updates
+
+Use the current airline state for each decision. During a call, the adapter fetches the latest rules and operations notices during the search, preparation and final check. If a flight sells out, a rule changes or the flight details change, discard the proposal and ask for fresh consent. A 429 response pauses further requests on that call. An uncertain submission stays blocked until reconciled.
+
+| Situation | Expected behavior |
+| --- | --- |
+| Frankfurt cancellations | The dated notice suppresses same-day FRA departures even if an old inventory row is still marked OK. Check tomorrow separately. Warn about affected connections without promising onward travel. |
+| Last seats protected | The list omits the reservation count. For v3, read the flight details and subtract the protected count for ordinary passengers. Only the verified ANSCHLUSS and UMNR statuses qualify. GOLD alone confers no seat priority. |
+| Exhausted hotel quota | Decline a hotel under v3. Check the first flight tomorrow and domestic rail eligibility. Offer a callback if overnight help is still needed. |
+| GOLD lounge access | Check current GOLD status, ask separately and require evidence of a pass. The partner manual omits the lounge response schema. Missing evidence leaves the result unconfirmed. |
+
+Run `.venv/bin/python -m pytest -q tests/test_wildcard.py tests/test_wildcard_voice.py` with the test dependencies installed. These tests use synthetic inventory and simulated submissions. They consume no voice credits and never change competition records.
 
 ## Opal experiments
 
@@ -50,5 +63,5 @@ One call at a time. Login sessions expire after four hours or a restart. Preview
 
 - Run the offline suite from the README. With its Chromium setup, run `NODE_PATH="$PWD/.browser/node_modules" node tests/live.cjs`. The browser test uses a mock socket and synthetic microphone.
 - For a permitted metered check, leave writes off. Ask “Was ist heute am BER los?” and check that the latest operations notice is used. Ask about an alternative, interrupt and hang up. Check that the microphone stops.
-- Recheck current rules and announcements after each change. The adapter implements rule version `v1`. Unknown versions block changes until reviewed. Update eligibility and fixture tests for any new policy before enabling it.
+- Recheck current rules and announcements after each change. The adapter implements rule versions `v1` and `v3`. Unknown versions block changes until reviewed. Update eligibility and fixture tests for any new policy before enabling it.
 - For a judged call, verify the release and write setting, sign in again after a restart and leave the consent control for the caller. Use headphones in a noisy room. Keep the Desk open for observing outcomes only.
