@@ -180,6 +180,12 @@ async function api(url, data) {
     body:pcm ? data : JSON.stringify(data),
   };
   const res = await fetch(url, request);
+  if (res.status === 401) {
+    ++generation;
+    disarm();
+    location.replace("/");
+    throw new Error("Please sign in again.");
+  }
   const payload = await res.json();
   if (!res.ok) throw new Error(typeof payload.detail === "string" ? payload.detail : "Please try again.");
   return payload;

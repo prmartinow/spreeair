@@ -1,4 +1,4 @@
-"""Loopback rehearsal app. The user starts a fresh, isolated simulation each time."""
+"""Passenger hotline rehearsal app. The user starts a fresh, isolated simulation each time."""
 
 from collections import OrderedDict
 from pathlib import Path
@@ -54,7 +54,7 @@ class Turn(BaseModel):
     decision: str = Field(default="", max_length=80)
 
 
-def create_app():
+def create_app(*, gate=None):
     app = FastAPI(title="SpreeAir", docs_url=None, redoc_url=None, openapi_url=None)
     web = Path(__file__).resolve().parents[1] / "web"
     browser = Sessions()
@@ -65,17 +65,28 @@ def create_app():
         return hosted.get(key, "standard", direct=False).turn(text)
 
     deepslate.install(app, from_provider)
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"])
+    if gate is None:
+        app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"])
+    else:
+        app.middleware("http")(gate)
 
     @app.middleware("http")
-    async def local_only(request: Request, call_next):
+    async def browser_headers(request: Request, call_next):
         origin = request.headers.get("origin")
-        if origin and request.url.path.startswith("/api/") and origin != str(request.base_url).rstrip("/"):
-            return JSONResponse({"detail": "Use the local demo."}, status_code=403)
+        if gate is None and origin and request.url.path.startswith("/api/"):
+            if origin != str(request.base_url).rstrip("/"):
+                return JSONResponse({"detail": "Use the local demo."}, status_code=403)
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "same-origin"
+        if gate is not None:
+            response.headers.setdefault(
+                "Content-Security-Policy",
+                "default-src 'self'; frame-ancestors 'none'; form-action 'self'; "
+                "object-src 'none'; base-uri 'none'",
+            )
         return response
 
     @app.get("/")
