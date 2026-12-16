@@ -2,5 +2,3 @@ fastapi>=0.119,<1
 uvicorn>=0.35,<1
 pydantic>=2.10,<3
 python-statemachine>=3,<4
-httpx>=0.28,<1
-pytest>=8.4,<10
