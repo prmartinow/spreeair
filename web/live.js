@@ -2,6 +2,8 @@ const $ = id => document.getElementById(id);
 const transcript = $("transcript");
 const consent = $("consent");
 const mute = $("mute");
+const chatInput = $("chatInput");
+const sendChat = $("sendChat");
 const wave = $("wave");
 const pen = wave.getContext("2d");
 const labels = {
@@ -18,6 +20,12 @@ function status(title, hint) {
 }
 
 function refresh(call) {
+  if (call.chat) {
+    if (!call.ready) status(...labels.connecting);
+    else if (call.waiting) status("Einen Moment bitte", "SpreeAir bearbeitet deine Nachricht.");
+    else status("Chat aktiv", "Du kannst auf Deutsch oder Englisch schreiben.");
+    return;
+  }
   const phase = call.sources.size ? "speaking" : call.state;
   const [title, hint] = labels[phase];
   const muted = call.muted;
@@ -58,7 +66,7 @@ function draw(time = 0) {
     const x = step * (i + 0.5);
     const envelope = Math.sin(Math.PI * x / width) ** 2;
     const pulse = Math.abs(Math.sin(i * 0.21 + time * 0.005) * Math.cos(i * 0.73 - time * 0.003));
-    const level = call ? 0.05 + intensity * 0.9 : 0.55;
+    const level = call && !call.chat ? 0.05 + intensity * 0.9 : 0.55;
     const bar = height * 0.48 * envelope * level * (0.25 + 0.75 * pulse);
     pen.strokeStyle = agent > mic ? "#80e3ce" : "#ff996b";
     pen.globalAlpha = 0.35 + 0.65 * envelope;
@@ -67,7 +75,7 @@ function draw(time = 0) {
     pen.lineTo(x, height / 2 + bar);
     pen.stroke();
   }
-  if (call) call.animation = requestAnimationFrame(draw);
+  if (call && !call.chat) call.animation = requestAnimationFrame(draw);
 }
 
 new ResizeObserver(() => { if (!current) draw(); }).observe(wave);
@@ -174,16 +182,21 @@ function finish(call, error = "") {
   $("setup").hidden = false;
   $("fault").textContent = error;
   consent.checked = false;
-  $("start").disabled = true;
+  $("start").disabled = $("chat").disabled = true;
+  $("chatForm").hidden = true;
+  chatInput.disabled = sendChat.disabled = true;
+  chatInput.value = "";
+  document.body.classList.remove("chatting");
   mute.disabled = true;
-  status(error ? "Anruf unterbrochen" : "Anruf beendet", "Das Mikrofon ist ausgeschaltet.");
+  status(error ? "Verbindung getrennt" : call.chat ? "Chat beendet" : "Anruf beendet",
+    "Das Mikrofon ist ausgeschaltet.");
   draw();
 }
 
 function receive(call, data) {
   if (call !== current || call.ending) return;
   if (data instanceof ArrayBuffer) {
-    if (data.byteLength && !(data.byteLength % 2)) playback(call, data);
+    if (!call.chat && data.byteLength && !(data.byteLength % 2)) playback(call, data);
     return;
   }
   const msg = JSON.parse(data);
@@ -194,9 +207,14 @@ function receive(call, data) {
       call.state = "listening";
       call.ready = true;
       $("mode").textContent = msg.allowWrites
-        ? "Testbuchungen können geändert werden."
-        : "Nur Auskunft · Testbuchungen bleiben unverändert.";
-      mute.disabled = false;
+        ? "Bestätigte Buchungen werden direkt geändert."
+        : "Nur Auskunft · Buchungen bleiben unverändert.";
+      if (call.chat) {
+        chatInput.disabled = false;
+        chatInput.focus();
+      } else {
+        mute.disabled = false;
+      }
       const start = performance.now();
       call.clock = setInterval(() => {
         const seconds = Math.floor((performance.now() - start) / 1000);
@@ -209,6 +227,12 @@ function receive(call, data) {
       if (Object.hasOwn(labels, msg.state)) call.state = msg.state;
       break;
     case "transcript":
+      if (call.chat && msg.role === "assistant") {
+        call.replyTo = msg.id || "";
+        call.waiting = false;
+        refresh(call);
+      }
+      return append(call, msg);
     case "tool":
       return append(call, msg);
     case "clear":
@@ -220,7 +244,7 @@ function receive(call, data) {
     case "end":
       // Let the last spoken sentence finish, even if the socket closes first.
       call.ending = true;
-      call.stream.getTracks().forEach(track => track.stop());
+      call.stream?.getTracks().forEach(track => track.stop());
       mute.disabled = true;
       if (!call.sources.size) finish(call);
       return;
@@ -229,7 +253,7 @@ function receive(call, data) {
 }
 
 function connect(call) {
-  const url = new URL("./api/live", location.href);
+  const url = new URL(call.chat ? "./api/chat" : "./api/live", location.href);
   url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
   const socket = call.socket = new WebSocket(url);
   socket.binaryType = "arraybuffer";
@@ -242,6 +266,7 @@ function connect(call) {
     catch { finish(call, "Die Antwort konnte nicht wiedergegeben werden."); }
   };
   call.timeout = setTimeout(failed, 30000);
+  if (call.chat) return;
   call.capture.port.onmessage = ({ data }) => {
     if (call !== current || !call.ready || call.ending || call.muted || socket.readyState !== WebSocket.OPEN) return;
     if (socket.bufferedAmount > 64000) return failed();
@@ -258,18 +283,28 @@ async function start(event) {
   event.preventDefault();
   if (current || !consent.checked) return;
   const call = current = {
+    chat: event.submitter === $("chat"), replyTo: "", waiting: false,
     sources: new Set(), pending: new Map(), next: 0, rate: 24000, state: "connecting", muted: false,
   };
   $("fault").textContent = "";
   $("setup").hidden = true;
   $("active").hidden = false;
   $("timer").textContent = "00:00";
-  $("mode").textContent = "Bitte erlaube den Mikrofonzugriff im Browser.";
+  document.body.classList.toggle("chatting", call.chat);
+  mute.hidden = call.chat;
+  $("hangup").querySelector("span").textContent = call.chat ? "Chat beenden" : "Auflegen";
+  $("chatForm").hidden = !call.chat;
+  $("mode").textContent = call.chat ? "Das Mikrofon bleibt aus." : "Bitte erlaube den Mikrofonzugriff im Browser.";
   transcript.replaceChildren();
   transcript.hidden = true;
   $("empty").hidden = false;
   refresh(call);
   draw();
+  if (call.chat) {
+    try { connect(call); }
+    catch { finish(call, "Der Chat ist nicht verfügbar."); }
+    return;
+  }
   const unavailable = () => finish(call, "Mikrofon nicht verfügbar. Bitte prüfe Gerät und Browserfreigabe.");
   try {
     const ctx = call.ctx = new AudioContext({ sampleRate: 16000 });
@@ -296,7 +331,21 @@ async function start(event) {
   }
 }
 
-consent.onchange = () => { $("start").disabled = !consent.checked; };
+chatInput.oninput = () => { sendChat.disabled = !chatInput.value.trim(); };
+$("chatForm").onsubmit = event => {
+  event.preventDefault();
+  const text = chatInput.value.trim();
+  const call = current;
+  if (!call?.chat || !call.ready || call.ending || !text || call.socket.readyState !== WebSocket.OPEN) return;
+  call.socket.send(JSON.stringify({text, replyTo: call.replyTo}));
+  call.replyTo = "";
+  call.waiting = true;
+  chatInput.value = "";
+  sendChat.disabled = true;
+  chatInput.focus();
+  refresh(call);
+};
+consent.onchange = () => { $("start").disabled = $("chat").disabled = !consent.checked; };
 $("setup").onsubmit = start;
 $("hangup").onclick = () => finish(current);
 mute.onclick = () => {

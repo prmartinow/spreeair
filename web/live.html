@@ -22,7 +22,7 @@
         <div class="eyebrow"><i></i>STREIK AM BER</div>
         <h1>Umbuchungs-Hotline</h1>
       </div>
-      <span class="demo">Simulation · Nur Testdaten verwenden</span>
+      <span class="demo">Live · SpreeAir-Wettbewerbssystem</span>
     </div>
     <div class="desk">
       <section class="phone" aria-label="Anruf">
@@ -30,17 +30,22 @@
           <div class="row"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 15v-3a9 9 0 0 1 18 0v3M21 16c0 4-2 5-6 5"/><rect x="3" y="12" width="4" height="6" rx="2"/><rect x="17" y="12" width="4" height="6" rx="2"/></svg>SpreeAir Assistenz</h2>
             <time id="timer" aria-label="Gesprächsdauer">00:00</time></div>
           <canvas id="wave" aria-hidden="true"></canvas>
-          <p id="status" role="status">Bereit zum Anruf</p>
-          <p id="hint">Das Mikrofon startet erst nach deiner Freigabe.</p>
+          <p id="status" role="status">Anrufen oder schreiben</p>
+          <p id="hint">Im Chat bleibt das Mikrofon aus.</p>
         </div>
         <div class="panel">
           <div id="fault" role="alert"></div>
           <form id="setup">
-            <p id="privacy">Deepslate verarbeitet deine Stimme und speichert das Gespräch in der Opal-Vorschau. Die Assistenz kann Buchungen im SpreeAir-Testsystem ändern.</p>
+            <p id="privacy">Deepslate verarbeitet und speichert dein Gespräch. Nutze nur Passagierdaten aus dem Wettbewerb. Bestätigte Änderungen gelten direkt im SpreeAir-System.</p>
             <label><input id="consent" type="checkbox" required autocomplete="off" aria-describedby="privacy">Ich stimme der Verarbeitung und Speicherung zu.</label>
-            <button id="start" type="submit" disabled>
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h4l2 5-3 2a15 15 0 0 0 7 7l2-3 5 2v4q0 2-3 2A19 19 0 0 1 2 6q0-3 2-3Z"/></svg>Anrufen
-            </button>
+            <div class="controls">
+              <button id="start" type="submit" disabled>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h4l2 5-3 2a15 15 0 0 0 7 7l2-3 5 2v4q0 2-3 2A19 19 0 0 1 2 6q0-3 2-3Z"/></svg>Anrufen
+              </button>
+              <button id="chat" type="submit" disabled>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 4V6a2 2 0 0 1 2-2ZM8 9h8m-8 4h5"/></svg>Chat starten
+              </button>
+            </div>
           </form>
           <div id="active" hidden>
             <p id="mode"></p>
@@ -50,7 +55,7 @@
                 <span>Stummschalten</span>
               </button>
               <button id="hangup">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 16q-1-2 0-4c5-6 15-6 20 0q1 2 0 4l-5 1-1-4a14 14 0 0 0-8 0l-1 4Z"/></svg>Auflegen
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 16q-1-2 0-4c5-6 15-6 20 0q1 2 0 4l-5 1-1-4a14 14 0 0 0-8 0l-1 4Z"/></svg><span>Auflegen</span>
               </button>
             </div>
           </div>
@@ -64,12 +69,20 @@
         <div id="empty">
           <span class="small">SO KANNST DU BEGINNEN</span>
           <p>„Mein Flug wurde gestrichen. Wie komme ich heute noch ans Ziel?“</p>
-          <p>Halte die Angaben zu deiner Testbuchung bereit. Du kannst die Assistenz jederzeit unterbrechen.</p>
+          <p>Halte die Angaben zu deiner SpreeAir-Buchung bereit. Wir prüfen die aktuelle Lage und freie Plätze.</p>
         </div>
         <div class="stream" id="transcript" tabindex="0" role="log" aria-label="Beiträge und Aktionen" hidden></div>
+        <form id="chatForm" hidden>
+          <div class="composer">
+            <input id="chatInput" type="text" maxlength="1000" placeholder="Nachricht schreiben …" aria-label="Nachricht" autocomplete="off" enterkeyhint="send" required disabled>
+            <button id="sendChat" type="submit" aria-label="Senden" disabled>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>
+            </button>
+          </div>
+        </form>
       </section>
     </div>
-    <footer><span>SpreeAir &nbsp; / &nbsp; BER</span>KI-Sprachassistenz · Deepslate Opal Preview</footer>
+    <footer><span>SpreeAir &nbsp; / &nbsp; BER</span>KI-Assistenz · Deepslate Opal Preview</footer>
   </main>
 </body>
 </html>
