@@ -39,9 +39,9 @@ class TestPartner(IsolatedAsyncioTestCase):
         }
         self.api = self.make_api(allow_writes=True)
 
-    def make_api(self, **kwargs):
+    def make_api(self, *, handler=None, **kwargs):
         api = Partner(
-            "test-placeholder", transport=httpx.MockTransport(self.airline),
+            "test-placeholder", transport=httpx.MockTransport(handler or self.airline),
             today=kwargs.pop("today", date(2026, 12, 16)), **kwargs,
         )
         self.addAsyncCleanup(api.aclose)
@@ -326,3 +326,66 @@ class TestPartner(IsolatedAsyncioTestCase):
         await self.verify(api)
         assert (await api.vorbereiten("bahn-gutschein"))["status"] == "nur_lesen"
         assert not self.posts
+
+    async def test_revocation_during_final_flight_check_consumes_consent_without_post(self):
+        consent = asyncio.Event()
+        checking = asyncio.Event()
+        release = asyncio.Event()
+
+        async def slow_flight(request):
+            if consent.is_set() and request.url.path.endswith("/fluege/F-23"):
+                checking.set()
+                await release.wait()
+            return self.airline(request)
+
+        self.api = self.make_api(handler=slow_flight, allow_writes=True)
+        await self.verify()
+        token = await self.offer()
+        consent.set()
+        task = asyncio.create_task(self.api.bestaetigen(token, True, still_confirmed=consent.is_set))
+        await asyncio.wait_for(checking.wait(), timeout=1)
+        consent.clear()
+        release.set()
+        result = await task
+        assert result["status"] == "fehler" and "erneut Zustimmung" in result["hinweis"]
+        assert (await self.api.bestaetigen(token, True))["status"] == "fehler"
+        assert not self.posts
+        new_token = await self.offer()
+        consent.set()
+        result = await self.api.bestaetigen(new_token, True, still_confirmed=consent.is_set)
+        assert result["status"] == "erfolg" and len(self.posts) == 1
+
+    async def test_broken_consent_callback_and_non_boolean_fail_closed(self):
+        def broken():
+            raise RuntimeError("private error")
+
+        await self.verify()
+        for callback in (broken, lambda: "yes"):
+            token = await self.offer("bahn-gutschein")
+            result = await self.api.bestaetigen(token, True, still_confirmed=callback)
+            assert result["status"] == "fehler" and "erneut Zustimmung" in result["hinweis"]
+            assert "private error" not in str(result)
+        assert not self.posts
+
+    async def test_cancellation_after_dispatch_keeps_hold_and_prevents_replay(self):
+        sent = asyncio.Event()
+
+        async def slow_response(request):
+            response = self.airline(request)
+            if request.method == "POST":
+                sent.set()
+                await asyncio.Event().wait()
+            return response
+
+        self.api = self.make_api(handler=slow_response, allow_writes=True)
+        await self.verify()
+        token = await self.offer("bahn-gutschein")
+        task = asyncio.create_task(self.api.bestaetigen(token, True, still_confirmed=lambda: True))
+        await asyncio.wait_for(sent.wait(), timeout=1)
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        assert (await self.api.passagier())["offen"] == ["bahn-gutschein"]
+        assert (await self.api.bestaetigen(token, True))["status"] == "fehler"
+        assert (await self.api.vorbereiten("bahn-gutschein"))["status"] == "fehler"
+        assert len(self.posts) == 1

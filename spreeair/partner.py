@@ -1,6 +1,7 @@
 """One call against the SpreeAir partner API. Writes require a one-use proposal."""
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from email.utils import parsedate_to_datetime
@@ -408,7 +409,10 @@ class Partner:
         )
 
     @_tool
-    async def bestaetigen(self, vorschlag_id: str, bestaetigt: bool) -> dict:
+    async def bestaetigen(
+        self, vorschlag_id: str, bestaetigt: bool, *,
+        still_confirmed: Callable[[], bool] | None = None,
+    ) -> dict:
         if not self._writes or not self._pending or self._pending[0] != vorschlag_id:
             raise _Stop("Kein passender offener Vorschlag. Nichts erneut absenden.")
         _, proposal = self._pending
@@ -421,6 +425,14 @@ class Partner:
         )
         if current != proposal:
             raise _Stop("Angebot oder Regeln geändert. Neu vorbereiten und erneut Zustimmung einholen.")
+        # A caller may have interrupted or corrected the request during preflight.
+        if still_confirmed is not None:
+            try:
+                confirmed = still_confirmed() is True
+            except Exception:
+                confirmed = False
+            if not confirmed:
+                raise _Stop("Zustimmung nicht mehr sicher. Neu vorbereiten und erneut Zustimmung einholen.")
         return await self._submit(proposal)
 
     async def _submit(self, proposal: _Proposal) -> dict:
