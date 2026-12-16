@@ -126,12 +126,27 @@ def test_chat_rejects_non_messages(event):
     agent.send_text.assert_not_awaited()
 
 
-def test_chat_round_trip_with_public_lookup(monkeypatch, airline):
+@pytest.fixture
+def draining_bridge():
+    """Wait for the real bridge to finish before TestClient cancels the app."""
+    from spreeair.stream import bridge
+    from threading import Event
+    finished = Event()
+
+    async def run(*args, **kwargs):
+        try:
+            await bridge(*args, **kwargs)
+        finally:
+            finished.set()
+
+    return run, finished
+
+
+def test_chat_round_trip_with_public_lookup(monkeypatch, airline, draining_bridge):
     from starlette.testclient import TestClient
     from starlette.websockets import WebSocketDisconnect
 
     from spreeair.live_app import make_app
-    from spreeair.stream import bridge
 
     origin = "https://hotline.example"
     url = "wss://hotline.example/live/api/chat"
@@ -165,7 +180,8 @@ def test_chat_round_trip_with_public_lookup(monkeypatch, airline):
 
     monkeypatch.setattr(DeepslateSession, "send_text", question)
     monkeypatch.setattr(DeepslateSession, "send_tool_response", result)
-    with TestClient(make_app(bridge, factory), base_url=origin, follow_redirects=False) as http:
+    run, finished = draining_bridge
+    with TestClient(make_app(run, factory), base_url=origin, follow_redirects=False) as http:
         assert http.get("/").headers["location"] == "/live/"
         headers = {"origin": origin}
         with pytest.raises(WebSocketDisconnect):
@@ -199,14 +215,15 @@ def test_chat_round_trip_with_public_lookup(monkeypatch, airline):
             assert [x["status"] for x in seen if x.get("name") == "lage"] == ["started", "success"]
             partner.lage.assert_awaited_once()
             partner.bestaetigen.assert_not_awaited()
+            ws.close()
+            assert finished.wait(3)
 
 @pytest.mark.parametrize("language", ["en", "de"])
-def test_chat_resumes_paused_name_search_before_selecting_a_passenger(monkeypatch, airline, language):
+def test_chat_resumes_paused_name_search_before_selecting_a_passenger(monkeypatch, airline, language, draining_bridge):
     import httpx
     from starlette.testclient import TestClient
     from spreeair import partner as api
     from spreeair.live_app import make_app
-    from spreeair.stream import bridge
 
     records = {
         "P-1": dict(id="P-1", vorname="Kim", nachname="Müller", geburtsjahr=1971,
@@ -265,7 +282,8 @@ def test_chat_resumes_paused_name_search_before_selecting_a_passenger(monkeypatc
     code = secrets.token_urlsafe(24)
     monkeypatch.setenv("SPREEAIR_PUBLIC_HOST", "hotline.example")
     monkeypatch.setenv("SPREEAIR_CODE_SHA256", hashlib.sha256(code.encode()).hexdigest())
-    with TestClient(make_app(bridge, factory), base_url=origin, follow_redirects=False) as http:
+    run, finished = draining_bridge
+    with TestClient(make_app(run, factory), base_url=origin, follow_redirects=False) as http:
         assert http.post("/live/login", headers=headers, data={"code": code}).status_code == 303
         with http.websocket_connect("wss://hotline.example/live/api/chat/" + language, headers=headers) as ws:
             assert ws.receive_json()["type"] == "ready"
@@ -289,12 +307,14 @@ def test_chat_resumes_paused_name_search_before_selecting_a_passenger(monkeypatc
                     assert searches == ["Müller", "Mueller"]
             assert replies[-1]["passagier"]["ziel"] == "MUC"
             assert searches == ["Müller", "Mueller", "Mueller"]
+            ws.close()
+            assert finished.wait(3)
 
 
 @pytest.mark.parametrize("case", ["flight", "rail", "timeout", "wrong", "retry", "explicit"])
 @pytest.mark.parametrize("language", ["en", "de"])
 @pytest.mark.parametrize("mode", ["chat", "live"])
-def test_pending_booking(monkeypatch, airline, case, language, mode):
+def test_pending_booking(monkeypatch, airline, case, language, mode, draining_bridge):
     voice = mode == "live"
     de = language == "de"
     rail = case == "rail"
@@ -314,7 +334,6 @@ def test_pending_booking(monkeypatch, airline, case, language, mode):
     from starlette.testclient import TestClient
     from spreeair import partner as api
     from spreeair.live_app import make_app
-    from spreeair.stream import bridge
 
     person = dict(id="P-1", vorname="Kim", nachname="Müller", geburtsjahr=1971,
                   wohnort="Berlin", ziel="MUC", status="GESTRANDET")
@@ -428,15 +447,7 @@ def test_pending_booking(monkeypatch, airline, case, language, mode):
     code = secrets.token_urlsafe(24)
     monkeypatch.setenv("SPREEAIR_PUBLIC_HOST", "hotline.example")
     monkeypatch.setenv("SPREEAIR_CODE_SHA256", hashlib.sha256(code.encode()).hexdigest())
-    from threading import Event
-    finished = Event()
-
-    async def run(*args, **kwargs):
-        try:
-            await bridge(*args, **kwargs)
-        finally:
-            finished.set()
-
+    run, finished = draining_bridge
     with TestClient(make_app(run, factory, writable=True), base_url=origin, follow_redirects=False) as http:
         assert http.post("/live/login", headers=headers, data={"code": code}).status_code == 303
         with http.websocket_connect("wss://hotline.example/live/api/" + mode, headers=headers) as ws:
