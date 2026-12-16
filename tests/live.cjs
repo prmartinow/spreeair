@@ -15,8 +15,8 @@ const server = require("node:http").createServer((req, res) => {
   require("node:fs").createReadStream(path.join(__dirname, "../web", file)).pipe(res);
 });
 
-async function exercise(browser) {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 840 } });
+async function exercise(browser, viewport) {
+  const page = await browser.newPage({viewport});
   page.setDefaultTimeout(5000);
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
@@ -63,6 +63,7 @@ async function exercise(browser) {
     await page.click("#start");
   };
   const language = value => page.selectOption("#language", value);
+  assert.equal(await page.inputValue("#language"), "de");
   await language("en");
   assert.equal(await page.locator("html").getAttribute("lang"), "en");
   assert.equal(await page.textContent("h1"), "Rebooking hotline");
@@ -74,7 +75,7 @@ async function exercise(browser) {
   assert(await page.isDisabled("#start"));
   assert.equal(await page.evaluate(() => tracks.length), 0);
   assert.equal(calls.length, 0);
-  if (process.env.LIVE_SCREENSHOTS) await page.screenshot({path: ".browser/live.png"});
+  if (process.env.LIVE_SCREENSHOTS && viewport.width > 500) await page.screenshot({path: ".browser/live.png"});
   await start();
   await wait(() => calls.length === 1);
   const first = calls[0];
@@ -93,6 +94,9 @@ async function exercise(browser) {
   assert.equal(await page.evaluate(() => tracks[0].enabled), false);
   assert.equal(calls.length, 1);
   assert(!first.closed);
+  await page.press("#language", "Escape");
+  assert(await page.isVisible("#active"));
+  assert(await page.isChecked("#consent"));
   await language("de");
   await page.waitForTimeout(60);
   const count = first.frames.length;
@@ -129,9 +133,10 @@ async function exercise(browser) {
   send({type: "clear"});
   await page.waitForFunction(() => audio.every(source => source.onended === null));
   assert.match(await page.textContent("#status"), /höre zu/);
-  if (process.env.LIVE_SCREENSHOTS) await page.screenshot({path: ".browser/live-active.png"});
-  await page.setViewportSize({width: 360, height: 780});
-  if (process.env.LIVE_SCREENSHOTS) await page.screenshot({path: ".browser/live-mobile.png", fullPage:true});
+  if (process.env.LIVE_SCREENSHOTS && viewport.width > 500) await page.screenshot({path: ".browser/live-active.png"});
+  if (process.env.LIVE_SCREENSHOTS && viewport.width < 500) {
+    await page.screenshot({path: ".browser/live-mobile.png", fullPage:true});
+  }
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.click("#hangup");
   await wait(() => first.closed);
@@ -167,7 +172,10 @@ async function exercise(browser) {
   await page.locator(".verified").nth(4).waitFor();
   assert.equal(await page.locator(".verified").last().textContent(), "✓ Lounge-Zugang bestätigt");
   await language("en");
-  assert.equal(await page.locator(".verified").last().textContent(), "✓ Lounge access confirmed");
+  assert.deepEqual(await page.locator(".verified").allTextContents(), [
+    "✓ Hotel voucher issued", "✓ Flight rebooked", "✓ Train voucher issued", "✓ Callback requested",
+    "✓ Lounge access confirmed",
+  ]);
   assert.equal(await page.locator(".tool").count(), 8);
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await language("de");
@@ -178,9 +186,13 @@ async function exercise(browser) {
   assert(await page.evaluate(() => audio.at(-1).buffer.sampleRate === 24000));
   await start();
   await wait(() => calls.length === 3);
-  send({type:"error", message:"Kein Dienst verfügbar."});
+  send({type:"error", message:"Alle Leitungen sind belegt. Bitte gleich erneut versuchen."});
   await page.waitForSelector("#fault:not(:empty)");
-  assert.match(await page.textContent("#fault"), /Kein Dienst/);
+  assert.match(await page.textContent("#fault"), /belegt/);
+  await language("en");
+  assert.match(await page.textContent("#fault"), /All lines are busy/);
+  assert.equal(await page.textContent("#status"), "Disconnected");
+  await language("de");
   await page.evaluate(() => { window.deny = true; });
   await start();
   await page.waitForSelector("#fault:not(:empty)");
@@ -235,6 +247,7 @@ async function exercise(browser) {
   assert(await page.isDisabled("#chat"));
   assert.equal(await page.evaluate(() => tracks.length), before);
   console.log("Chat passed without microphone access");
+  await page.close();
   assert.deepEqual(errors, []);
   console.log("Live call passed: consent, synthetic audio, mute, transcript, verified outcomes, interruption, hangup and errors");
 }
@@ -242,5 +255,10 @@ async function exercise(browser) {
 (async () => {
   const browser = await chromium.launch();
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
-  try { await exercise(browser); } finally { server.close(); await browser.close(); }
+  try {
+    for (const viewport of [{width:1280, height:840}, {width:360, height:780}]) {
+      console.log("Checking both languages at", viewport.width, "px");
+      await exercise(browser, viewport);
+    }
+  } finally { server.close(); await browser.close(); }
 })().catch(err => { console.error(err); process.exitCode = 1; });

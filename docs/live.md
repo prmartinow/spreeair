@@ -2,6 +2,8 @@
 
 Open the service at the configured public prefix. It redirects to `/live/` under that prefix. Sign in with the team code and review the conversation storage notice. Both modes use Opal and the live airline. Use fictional competition passengers only.
 
+Choose **Deutsch** or **English** in the top right of the login page or hotline. German is the default. The browser remembers the interface language when storage is available. You can switch during a call or chat without reconnecting or losing your draft. The picker leaves the transcript and the agent’s language unchanged. Speak or type in English to ask the agent to switch.
+
 - **Chat starten** opens a text conversation in German or English. Type a message and press Enter or **Senden**. Chat does not request the microphone or play audio.
 - **Anrufen** starts a voice conversation after microphone permission. You can interrupt, mute or hang up at any time.
 
