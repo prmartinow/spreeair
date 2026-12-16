@@ -53,6 +53,9 @@ class _Gate:
         self.digest = digest
         self.public_path = public_path
         self.cookie = "__Host-spreeair" if public_path == "/" else "__Secure-spreeair"
+        # Nested requests also carry the rehearsal cookie. Keep the names distinct.
+        if mount:
+            self.cookie += "-" + mount.lstrip("/")
         self.sessions = OrderedDict()
         self.logins = deque()
         self.failures = deque()

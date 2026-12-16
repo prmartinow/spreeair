@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+from spreeair import access
 from spreeair.live_app import make_app
 
 HOST = "hotline.example"
@@ -53,6 +54,45 @@ def test_separate_competition_gate(client):
     assert 'id="consent"' in http.get("/live/", headers=headers).text
     assert http.get("/live/assets/live.js", headers=headers).status_code == 200
     assert http.get("/live/assets/app.js", headers=headers).status_code == 404
+
+
+@pytest.mark.parametrize("live_first", [False, True])
+def test_rehearsal_and_hotline_share_browser_without_shadowing_sessions(monkeypatch, live_first):
+    code = secrets.token_urlsafe(24)
+    prefix = "/demo/"
+    live = prefix + "live/"
+    monkeypatch.setenv("SPREEAIR_PUBLIC_HOST", HOST)
+    monkeypatch.setenv("SPREEAIR_PUBLIC_PATH", prefix)
+    monkeypatch.setenv("SPREEAIR_CODE_SHA256", hashlib.sha256(code.encode()).hexdigest())
+
+    async def simulated(ws, factory, **kwargs):
+        await ws.send_json({"type": "ready"})
+
+    rehearsal = access.create_app()
+    hotline = make_app(simulated, None)
+
+    async def proxy(scope, receive, send):
+        if scope["type"] == "lifespan":
+            return await hotline(scope, receive, send)
+        # Both services see the path after the shared public prefix is stripped.
+        path = scope["path"].removeprefix(prefix.rstrip("/"))
+        app = hotline if path.startswith("/live/") else rehearsal
+        await app({**scope, "path": path, "raw_path": path.encode()}, receive, send)
+
+    http = TestClient(proxy, base_url=ORIGIN, follow_redirects=False)
+    first, second = (live, prefix) if live_first else (prefix, live)
+    with http:
+        for path in (first, second):
+            response = http.post(path + "login", headers={"Origin": ORIGIN}, data={"code": code})
+            assert response.status_code == 303
+            assert response.headers["location"] == path
+            if path == first:
+                assert http.get(second + "assets/style.css").status_code == 401
+        assert 'id="consent"' in http.get(live).text
+        assert http.get(live + "assets/live.js").status_code == 200
+        assert http.get(prefix + "assets/app.js").status_code == 200
+        with http.websocket_connect(f"wss://{HOST}{live}api/live", headers={"Origin": ORIGIN}) as ws:
+            assert ws.receive_json()["type"] == "ready"
 
 
 def test_socket_handshake_rejects_bad_origin_cookie_host_and_scheme(client):
