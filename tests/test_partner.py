@@ -225,6 +225,27 @@ class TestPartner(IsolatedAsyncioTestCase):
         assert result["status"] == "erfolg"
         assert self.posts == [("rueckruf", {"passagierId": "P-1", **args})]
 
+    async def test_rail_receipt_blocks_flight_offers_even_before_the_record_catches_up(self):
+        await self.verify()
+        receipt = await self.api.bestaetigen(await self.offer("bahn-gutschein"), True)
+        assert receipt["status"] == "erfolg" and self.person["status"] == "GESTRANDET"
+        for api in (self.api, self.make_api(allow_writes=True, coordinator=self.api._bookings)):
+            await self.verify(api)
+            assert not (await api.fluege())["fluege"]
+            assert not (await api.flug("F-23"))["verfuegbar"]
+            assert (await api.vorbereiten("umbuchung", "F-23"))["status"] == "fehler"
+        assert len(self.posts) == 1
+
+    async def test_existing_rail_passenger_gets_review_instead_of_another_offer(self):
+        self.person["status"] = "BAHN"
+        await self.verify()
+        assert "Bahn-Gutschein" in (await self.api.passagier())["hinweis"]
+        assert (await self.api.fluege())["fluege"] == []
+        assert not (await self.api.flug("F-23"))["verfuegbar"]
+        assert "Rückruf" in (await self.api.vorbereiten("umbuchung", "F-23"))["hinweis"]
+        assert await self.offer("rueckruf", grund="Prüfung", zusammenfassung="Gast wünscht Prüfung der Bahnreise.")
+        assert not self.posts
+
     async def test_unconfirmed_voucher_blocks_duplicate_even_after_search(self):
         await self.verify()
         self.responses["bahn-gutschein"] = {"status": "OK"}

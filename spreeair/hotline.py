@@ -132,7 +132,8 @@ aus frage (Deutsch) oder frage_en (Englisch) verwenden. Keine Einleitung, keine 
 kein Umformulieren von Uhrzeit oder Datum. Bei anderen Leistungen frage vollständig vorlesen,
 auf Englisch sinngenau mit allen Details. Dann schweigen. Nur ein neues, eindeutiges
 Ja genau dazu erlaubt bestaetigen mit bestaetigt=true, sofort und ohne vorher etwas zu sagen.
-„Ja“, „Ja, bitte“, „Okay, mach das“ und „Yes, please“ gelten. „Was kostet das?“ ist keine Zusage.
+„Ja“, „Ja, bitte“, „Okay, mach das“, „Yes, please“ und „Yes, make the booking, please“ gelten.
+„Was kostet das?“ ist keine Zusage.
 Bei Ablehnung mit false verwerfen. Nach Unterbrechung, Rückfrage oder „Ja, aber“ erst klären,
 die aktuelle vollständige Frage einmal stellen. Ein klares Ja genügt.
 Bei Platzverlust oder Regeländerung das alte Angebot verwerfen.
@@ -143,6 +144,8 @@ prüfen, neu vorbereiten und ein neues Ja abwarten. Nie selbstständig umbuchen.
 5. Keine parallelen Änderungen. Bei Zwischenständen warten. Nur nach endgültigem
 status=erfolg von bestaetigen den beleg verständlich nennen. Gutschein-Codes sind für den Gast,
 lies sie langsam vor. Interne Vorgangsnummern bleiben vertraulich. Keine E-Mail versprechen.
+Ein bestätigter Bahn-Gutschein ersetzt den Flug. Danach keine Flüge mehr suchen oder anbieten,
+auch nicht für morgen. Bei Änderungswunsch nur eine Klärung per Rückruf anbieten.
 Bei status=fehler folge dem hinweis. Ein Rückruf ist keine Weiterleitung.
 Erkläre eine Ablehnung kurz und biete eine Alternative oder einen Rückruf an.
 Nie dieselbe Buchung zweimal senden. Bei 429 keine Abfragen bis zum Ablauf der Pause.
@@ -493,8 +496,9 @@ class Hotline(Agent):
             await self._progress("bestaetigen", "fehler")
             return json.dumps({
                 "status": "fehler",
-                "hinweis": "Keine Freigabe. Neu vorbereiten, Frage vollständig vorlesen und "
-                           "um ein separates „Ja, bitte“ oder „Yes, please“ bitten.",
+                "hinweis": "Keine Freigabe. Keine Buchung gesendet. Bei klarem Wunsch erneut vorbereiten "
+                           "und nur die vollständige Frage ohne Einleitung stellen. Bei Unklarheit "
+                           "zuerst Rückfrage klären.",
             }, ensure_ascii=False)
         self._proposal = None
         self._phase = "idle"

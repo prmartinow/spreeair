@@ -36,6 +36,10 @@ DOMESTIC = frozenset(
 )
 ACTIONS = ("umbuchung", "hotel", "bahn-gutschein", "rueckruf", "lounge")
 TRAVEL = {"umbuchung", "bahn-gutschein"}
+RAIL_FINAL = (
+    "Der Bahn-Gutschein ersetzt den Flug. Keine weiteren Flüge suchen oder anbieten. "
+    "Bei Änderungswunsch Klärung per Rückruf anbieten."
+)
 
 
 def _reply(hinweis: str, status: str = "ok", **fields) -> dict:
@@ -396,6 +400,8 @@ class Partner:
                 "Vorgang ungeklärt. Nicht erneut absenden. Klärung durch SpreeAir anbieten.",
                 "unklar", passagier=self._trip(person), offen=sorted(outstanding),
             )
+        if reason := self._travel_block(person):
+            return _reply(reason, passagier=self._trip(person))
         conditions = await self._conditions()
         guidance = conditions.guidance(person, self._day(None))
         return _reply(("Aktueller Buchungsstand. " + guidance).strip(), passagier=self._trip(person),
@@ -522,9 +528,24 @@ class Partner:
                 flights.append(conditions.for_passenger(flight, person))
         return flights, clock
 
+    def _travel_block(self, person: dict) -> str:
+        # Apply the same eligibility to recommendations and to submission.
+        # The shared receipt covers stale reads, the record covers a new worker.
+        pid = person["id"]
+        done = self._bookings.done.get(pid, set())
+        if self._bookings.hold.get(pid):
+            return "Vorgang ungeklärt. Keine neue Reise anbieten. Klärung durch Mitarbeiter anbieten."
+        if person["status"] == "BAHN" or "bahn-gutschein" in done:
+            return RAIL_FINAL
+        if person["status"] != "GESTRANDET" or "umbuchung" in done:
+            return "Reise bereits geändert oder Status unklar. Keine neue Reise anbieten. Rückruf anbieten."
+        return ""
+
     @_tool
     async def fluege(self) -> dict:
         person = await self._current()
+        if reason := self._travel_block(person):
+            return _reply(reason, ziel=person["ziel"], fluege=[])
         conditions = await self._conditions()
         schedule, clock = await self._schedule(person, conditions)
         options = sorted((
@@ -547,9 +568,16 @@ class Partner:
     @_tool
     async def flug(self, flug_id: str) -> dict:
         person = await self._current()
+        reason = self._travel_block(person)
+        if reason and person["status"] != "UMGEBUCHT":
+            return _reply(reason, verfuegbar=False)
         conditions = await self._conditions()
         raw, clock = await self._flight_detail(flug_id, person["ziel"])
         flight = conditions.for_passenger(raw, person)
+        if reason:
+            if person.get("aktuellerFlug") in (flight["id"], flight["flugNr"]):
+                return _reply("Nur Status des gebuchten Fluges.", flug=self._display(flight), verfuegbar=False)
+            return _reply(reason, verfuegbar=False)
         return _reply(
             ("Flugstatus für diesen Gast. " + conditions.guidance(person, self._day(clock))).strip(),
             flug=self._display(flight),
@@ -563,14 +591,14 @@ class Partner:
         if pending and (action != "rueckruf" or action in pending):
             raise _Stop("Vorgang ungeklärt. Nicht wiederholen. Klärung durch Mitarbeiter anbieten.")
         done = self._bookings.done.get(pid, set())
-        if action in done or (action in TRAVEL and done & TRAVEL):
+        if action in TRAVEL and (reason := self._travel_block(person)):
+            raise _Stop(reason)
+        if action in done:
             raise _Stop("Für diese Person wurde der Vorgang bereits abgeschlossen.")
         if action == "hotel" and (
             "bahn-gutschein" in done or person["status"] not in ("GESTRANDET", "UMGEBUCHT")
         ):
             raise _Stop("Hotelanspruch unklar. Buchungsstand prüfen.")
-        if action in TRAVEL and person["status"] != "GESTRANDET":
-            raise _Stop("Reise bereits geändert oder Status unklar. Buchungsstand prüfen.")
 
     async def _proposal(self, action: str, fid: str, reason: str, summary: str) -> _Proposal:
         if action not in ACTIONS:
@@ -790,7 +818,10 @@ class Partner:
             )
         held.remove(action)
         self._bookings.done.setdefault(pid, set()).add(action)
-        return _reply("Vorgang bestätigt. Nur die Belegdaten nennen.", "erfolg", aktion=action, beleg=receipt)
+        hint = "Vorgang bestätigt. Nur die Belegdaten nennen."
+        if action == "bahn-gutschein":
+            hint += " " + RAIL_FINAL
+        return _reply(hint, "erfolg", aktion=action, beleg=receipt)
 
     @staticmethod
     def _reference(value) -> bool:

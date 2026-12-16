@@ -290,14 +290,21 @@ def test_chat_resumes_paused_name_search_before_selecting_a_passenger(monkeypatc
             assert searches == ["Müller", "Mueller", "Mueller"]
 
 
-@pytest.mark.parametrize("case", ["flight", "rail", "timeout", "wrong"])
+@pytest.mark.parametrize("case", ["flight", "rail", "timeout", "wrong", "retry", "explicit"])
 @pytest.mark.parametrize("language", ["en", "de"])
 @pytest.mark.parametrize("mode", ["chat", "live"])
 def test_pending_booking(monkeypatch, airline, case, language, mode):
     voice = mode == "live"
     de = language == "de"
     rail = case == "rail"
-    success = case in ("rail", "flight")
+    success = case in ("rail", "flight", "retry", "explicit")
+    prefix = ""
+    answer = ("Ja" if rail else "Ja, bitte.") if de else "Yes, please."
+    if case == "retry":
+        prefix = "Es tut mir leid. " if de else "Sorry, the booking didn't go through yet. "
+        answer = "Ja." if de else "Yes."
+    elif case == "explicit":
+        answer = "Ja, bitte buchen Sie mich um." if de else "Yes, make the booking, please."
     action = "bahn-gutschein" if rail else "umbuchung"
     monkeypatch.setenv("DEEPSLATE_HOSTED_VOICE_ID", "fixture")
     notices = []
@@ -314,6 +321,9 @@ def test_pending_booking(monkeypatch, airline, case, language, mode):
                   datum="2026-12-16", abflug="19:30", stat="OK", freiePlaetze=2)
     clock = Mock(return_value=0)
     monkeypatch.setattr(api, "monotonic", clock)
+    if not voice:
+        # Advance the chat rate limiter along with the simulated airline's clock.
+        monkeypatch.setattr("spreeair.stream.monotonic", clock)
     posts, reads, agents, results = [], [], [], []
 
     def transport(request):
@@ -355,7 +365,7 @@ def test_pending_booking(monkeypatch, airline, case, language, mode):
         ("1971", "verifiziere", {"geburtsjahr": 1971}),
         (("Bahn bitte" if de else "Train please") if rail else ("SPR 23 bitte" if de else "SPR 23 please"),
          "vorbereiten", {"aktion": action, "flug_id": "" if rail else "F-23"}),
-        (("Ja" if rail else "Ja, bitte.") if de else "Yes, please.", "bestaetigen", {"bestaetigt": True}),
+        (answer, "bestaetigen", {"bestaetigt": True}),
     ]
 
     async def question(_, text, trigger):
@@ -389,7 +399,7 @@ def test_pending_booking(monkeypatch, airline, case, language, mode):
         # Script the provider, leaving consent, polling and browser events to the real hotline.
         response = results[-1]
         if turn == 6:
-            line = response["frage" if de else "frage_en"]
+            line = prefix + response["frage" if de else "frage_en"]
         elif turn == 8 and response["status"] == "erfolg":
             receipt = response["beleg"]
             if rail:
@@ -417,7 +427,16 @@ def test_pending_booking(monkeypatch, airline, case, language, mode):
     code = secrets.token_urlsafe(24)
     monkeypatch.setenv("SPREEAIR_PUBLIC_HOST", "hotline.example")
     monkeypatch.setenv("SPREEAIR_CODE_SHA256", hashlib.sha256(code.encode()).hexdigest())
-    with TestClient(make_app(bridge, factory, writable=True), base_url=origin, follow_redirects=False) as http:
+    from threading import Event
+    finished = Event()
+
+    async def run(*args, **kwargs):
+        try:
+            await bridge(*args, **kwargs)
+        finally:
+            finished.set()
+
+    with TestClient(make_app(run, factory, writable=True), base_url=origin, follow_redirects=False) as http:
         assert http.post("/live/login", headers=headers, data={"code": code}).status_code == 303
         with http.websocket_connect("wss://hotline.example/live/api/" + mode, headers=headers) as ws:
             assert ws.receive_json()["allowWrites"]
@@ -444,7 +463,7 @@ def test_pending_booking(monkeypatch, airline, case, language, mode):
             assert reads == list(range(0, 25 if case == "timeout" else 13, 3))
             assert "V-9" not in str(events) + str(results) and "P-1" not in str(events)
             assert len(spoken) == 4 and sum("?" in line for line in spoken) == 1
-            assert spoken[2] == results[2]["frage" if de else "frage_en"]
+            assert spoken[2] == prefix + results[2]["frage" if de else "frage_en"]
             if success:
                 assert ("B-21" if rail else "SPR 23") in spoken[3]
             else:
@@ -470,3 +489,20 @@ def test_pending_booking(monkeypatch, airline, case, language, mode):
                 assert "outcome" not in feed[-1] and "Rückruf" in results[-1]["hinweis"]
                 assert "beleg" not in results[-1]
             print(mode, language, case, spoken[2], turns[-1][0], expected, posts, reads, final, spoken[3])
+            if rail:
+                assert "Keine weiteren Flüge" in results[-1]["hinweis"]
+                # Even a late flight lookup from the agent cannot reopen the rail choice.
+                turns.append(("Flüge" if de else "Flights", "fluege", {}))
+                if voice:
+                    ws.send_bytes(bytes(640))
+                else:
+                    ws.send_json({"text": turns[-1][0], "replyTo": reply})
+                for _ in range(25):
+                    packet = ws.receive()
+                    if "text" in packet and json.loads(packet["text"]).get("id"):
+                        break
+                assert len(results) == 5 and results[-1]["fluege"] == []
+                assert "Rückruf" in results[-1]["hinweis"] and posts == [action]
+            # Let the bridge drain before TestClient cancels the application task.
+            ws.close()
+            assert finished.wait(3)
