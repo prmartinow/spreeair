@@ -337,7 +337,9 @@ function receive(call, data) {
 }
 
 function connect(call) {
-  const url = new URL(call.chat ? "./api/chat" : "./api/live", location.href);
+  // The opening greeting follows the picker. Later switches only change this page.
+  const language = document.documentElement.lang === "de" ? "de" : "en";
+  const url = new URL((call.chat ? "./api/chat/" : "./api/live/") + language, location.href);
   url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
   const socket = call.socket = new WebSocket(url);
   socket.binaryType = "arraybuffer";

@@ -127,7 +127,8 @@ async def read_chat(socket, agent, emit):
         await agent.send_text(text.strip(), reply)
 
 
-async def bridge(socket, factory, *, allow_writes=False, limit=270, text_only=False):
+async def bridge(socket, factory, *, allow_writes=False, limit=270, text_only=False,
+                 language="en"):
     """One bounded, private session per connection. Never log messages or raw errors."""
     mic = None if text_only else Microphone()
     packets = asyncio.Queue(maxsize=100)
@@ -184,10 +185,13 @@ async def bridge(socket, factory, *, allow_writes=False, limit=270, text_only=Fa
             fail("Der Sprachdienst ist gerade nicht verfügbar. Bitte versuche es erneut.")
 
     try:
+        # English is the default. Only an explicit German selection changes the opening.
+        chosen = {"language": "de"} if language == "de" else {}
         if text_only:
-            session, agent = factory(allow_writes=allow_writes, on_tool=tool, text_only=True)
+            session, agent = factory(allow_writes=allow_writes, on_tool=tool, text_only=True,
+                                     **chosen)
         else:
-            session, agent = factory(allow_writes=allow_writes, on_tool=tool)
+            session, agent = factory(allow_writes=allow_writes, on_tool=tool, **chosen)
             session.input.audio = mic
             session.output.audio = speaker
             session.on("user_input_transcribed", user)
@@ -218,6 +222,10 @@ async def bridge(socket, factory, *, allow_writes=False, limit=270, text_only=Fa
                 if not stopped.is_set() and reader not in done:
                     await socket.send_json({"type": "ready", "sampleRate": OUTPUT_RATE,
                                             "allowWrites": allow_writes})
+                    welcome = getattr(agent, "welcome", "")
+                    if text_only and isinstance(welcome, str) and welcome:
+                        # Shown before the first message, so no turn is spent on it.
+                        emit({"type": "transcript", "role": "assistant", "text": welcome})
                     ready.set()
                     writer = asyncio.create_task(write())
                     tasks.add(writer)

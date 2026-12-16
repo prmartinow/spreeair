@@ -2,9 +2,12 @@
 (() => {
   const picker = document.getElementById("language");
   const key = "spreeair.live.language";
+  // A fresh visit starts in English. Only an explicit German choice is restored.
+  let saved = "";
   try {
-    if (localStorage.getItem(key) === "en") picker.value = "en";
+    saved = localStorage.getItem(key);
   } catch { /* Storage may be disabled. Switching still works on this page. */ }
+  picker.value = saved === "de" ? "de" : "en";
 
   // The gate supplies a fixed English message. Never read or change the code.
   const alert = document.getElementById("error");

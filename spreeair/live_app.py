@@ -21,8 +21,8 @@ WEB = Path(__file__).resolve().parents[1] / "web"
 ASSETS = {"language.js", "live.js", "live.css", "processor.js", "style.css", "mark.svg", "dm-sans.woff2"}
 LANGUAGE = (WEB / "language.js").read_text(encoding="utf-8")
 PICKER = """<select id="language" aria-label="Sprache" data-aria="Language" autocomplete="off">
+      <option lang="en" value="en" selected>English</option>
       <option lang="de" value="de">Deutsch</option>
-      <option lang="en" value="en">English</option>
     </select>"""
 PICKER_CSS = """#language {margin-left:auto; background:white; border:1px solid #d6dcda; border-radius:10px;
       color:#152f40; font:600 14px/1.3 system-ui,sans-serif; height:40px; padding:0 10px; cursor:pointer}"""
@@ -106,8 +106,13 @@ def make_app(run, factory, *, writable=False):
             return Response(status_code=404)
         return FileResponse(WEB / asset)
 
+    # The page appends the interface language. A bare path means English, the default.
     @app.websocket("/live/api/live")
     @app.websocket("/live/api/chat")
+    @app.websocket("/live/api/live/en")
+    @app.websocket("/live/api/chat/en")
+    @app.websocket("/live/api/live/de")
+    @app.websocket("/live/api/chat/de")
     async def connect(socket: WebSocket):
         nonlocal active
         # Starlette's HTTP middleware does not run on a WebSocket handshake.
@@ -144,10 +149,13 @@ def make_app(run, factory, *, writable=False):
         active += 1
         try:
             limit = min(270, expiry - now)
-            if socket.url.path == "/live/api/chat":
-                await run(socket, factory, allow_writes=writable, limit=limit, text_only=True)
-            else:
-                await run(socket, factory, allow_writes=writable, limit=limit)
+            # Pass only what differs from a plain English voice call.
+            options = {}
+            if socket.url.path.startswith("/live/api/chat"):
+                options["text_only"] = True
+            if socket.url.path.endswith("/de"):
+                options["language"] = "de"
+            await run(socket, factory, allow_writes=writable, limit=limit, **options)
         finally:
             active -= 1
         if (socket.client_state == WebSocketState.CONNECTED

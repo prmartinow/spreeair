@@ -83,6 +83,37 @@ def test_separate_competition_gate(client):
     assert http.get("/live/assets/app.js", headers=headers).status_code == 404
 
 
+def test_selected_language_reaches_the_session_and_defaults_to_english(monkeypatch):
+    code = secrets.token_urlsafe(24)
+    monkeypatch.setenv("SPREEAIR_PUBLIC_HOST", HOST)
+    monkeypatch.setenv("SPREEAIR_CODE_SHA256", hashlib.sha256(code.encode()).hexdigest())
+    monkeypatch.delenv("SPREEAIR_MAX_CALLS", raising=False)
+    monkeypatch.setattr(live_app, "STARTS_PER_MINUTE", 10)
+    seen = []
+
+    async def simulated(ws, factory, *, allow_writes, limit, **options):
+        seen.append(options)
+        await ws.send_json({"type": "ready"})
+
+    with TestClient(make_app(simulated, None), base_url=ORIGIN, follow_redirects=False) as http:
+        page = http.get("/live/").text
+        # English is preselected before any script runs, on the sign-in page too.
+        assert '<option lang="en" value="en" selected>English</option>' in page
+        headers = login((http, code))
+        assert 'value="en" selected' in http.get("/live/", headers=headers).text
+        for path in ("live", "live/en", "live/de", "chat", "chat/en", "chat/de"):
+            with http.websocket_connect("wss://" + HOST + "/live/api/" + path, headers=headers) as ws:
+                assert ws.receive_json() == {"type": "ready"}
+        for path in ("live/fr", "live/de/", "chat/DE", "live/de?x=1"):
+            with pytest.raises(WebSocketDisconnect):
+                with http.websocket_connect("wss://" + HOST + "/live/api/" + path, headers=headers):
+                    pytest.fail("unexpected language route opened")
+    assert seen == [
+        {}, {}, {"language": "de"},
+        {"text_only": True}, {"text_only": True}, {"text_only": True, "language": "de"},
+    ]
+
+
 @pytest.mark.parametrize("live_first", [False, True])
 @pytest.mark.parametrize("filter_cookies", [False, True])
 def test_rehearsal_and_hotline_share_browser_without_shadowing_sessions(
