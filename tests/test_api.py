@@ -15,6 +15,9 @@ def client(monkeypatch):
         yield c
 
 
+pytestmark = pytest.mark.usefixtures("rehearsal_clock")
+
+
 def start(client, scenario="standard"):
     state = client.post("/api/calls", json={"scenario": scenario}).json()
     return "/api/calls/" + state["id"]
@@ -97,3 +100,16 @@ def test_hosted_tool_cannot_invent_approval(monkeypatch):
         assert "CS-4826" in say("talk to a person")
         envelope["callId"] = str(uuid4())
         assert "four-digit" in say("please confirm flight")
+
+
+def test_expired_card_and_audio_are_withdrawn(client, rehearsal_clock, monkeypatch):
+    url = start(client)
+    state = client.post(url + "/turn", json={"version": 0, "utterance": "4826"}).json()
+    assert state["expires_in"] == 5400
+    rehearsal_clock[0] = rehearsal_clock[0].replace(hour=19, minute=30)
+    monkeypatch.setattr(playback, "synthesize", lambda _: pytest.fail("obsolete audio"))
+    assert client.get(url + "/audio/1").status_code == 409
+    current = client.get(url).json()
+    assert current["version"] == 2 and not current["offer"] and not current["decision"]
+    assert "SP 204" not in current["reply"]
+    assert current["booking"]["attempts"] == 0

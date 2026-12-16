@@ -64,7 +64,11 @@ fi
 .venv/bin/python -m pytest -q
 ```
 
-For the optional Chromium check, keep the voice server running on its default port. Install Node.js with npm and FFmpeg with the Flite filter. The check feeds synthetic speech into the browser for flight, rail and handoff calls.
+The simulator uses Berlin time. For the optional Chromium check, run the fixed-time test server on an unused loopback port in a separate terminal. This keeps the fictional flights available even after the rehearsal date. Install Node.js with npm and FFmpeg with the Flite filter. The check feeds synthetic speech into the browser for flight, rail and handoff calls.
+
+```sh
+.venv/bin/python -m uvicorn --app-dir tests rehearsal:app --host 127.0.0.1 --port 18896
+```
 
 ```sh
 npm install --prefix .browser --no-save playwright

@@ -21,7 +21,8 @@ from .call import Call, StaleTurn
 class Sessions:
     """Bound memory and expire idle sessions in this single-worker simulator."""
 
-    def __init__(self):
+    def __init__(self, clock):
+        self.clock = clock
         self.items = OrderedDict()
         self.lock = Lock()
 
@@ -33,7 +34,7 @@ class Sessions:
             if key in self.items:
                 _, call = self.items.pop(key)
             elif scenario in SCENARIOS:
-                call = Call(Airline(scenario), direct=direct)
+                call = Call(Airline(scenario, clock=self.clock), direct=direct)
                 if len(self.items) >= 128:
                     self.items.popitem(last=False)
             else:
@@ -54,11 +55,11 @@ class Turn(BaseModel):
     decision: str = Field(default="", max_length=80)
 
 
-def create_app(*, gate=None):
+def create_app(*, gate=None, clock=None):
     app = FastAPI(title="SpreeAir", docs_url=None, redoc_url=None, openapi_url=None)
     web = Path(__file__).resolve().parents[1] / "web"
-    browser = Sessions()
-    hosted = Sessions()
+    browser = Sessions(clock)
+    hosted = Sessions(clock)
 
     # The optional provider endpoint uses its own secret, session store and rules.
     def from_provider(key: str, text: str):
@@ -118,11 +119,17 @@ def create_app(*, gate=None):
     def audio(key: str, version: int):
         call = browser.get(key)
         with call.lock:
+            call.refresh_offer()
             if version != call.version:
                 raise HTTPException(409, "That reply is out of date.")
             reply = call.reply
         try:
-            return Response(playback.synthesize(reply), media_type="audio/wav")
+            audio = playback.synthesize(reply)
+            with call.lock:
+                call.refresh_offer()
+                if version != call.version:
+                    raise HTTPException(409, "That reply is out of date.")
+            return Response(audio, media_type="audio/wav")
         except RuntimeError:
             raise HTTPException(503, "Offline playback unavailable.")
 

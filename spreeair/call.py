@@ -7,7 +7,7 @@ from threading import Lock
 
 from statemachine import State, StateMachine
 
-from .airline import Airline, Offer
+from .airline import Airline, BERLIN, Offer
 from .language import approved, deadline, reference, words
 
 
@@ -83,12 +83,31 @@ class Call:
             return ["Check status", "Talk to a person"]
         return []
 
+    def _expired(self):
+        self._withdraw()
+        return ("Dieses Angebot ist abgelaufen. Soll ich nach Alternativen suchen?" if self.german
+                else "That offer is no longer available. Shall I check alternatives?")
+
+    def refresh_offer(self):
+        if self.flow.review.is_active and self.offer not in self.airline.options():
+            self.version += 1
+            self._say(self._expired())
+
     def data(self):
+        self.refresh_offer()
+        offer = asdict(self.offer) if self.offer else None
+        expires = None
+        if self.offer and self.offer.kind == "flight":
+            depart, arrive = self.offer.departure_at, self.offer.arrival_at
+            offer.update(departure=depart.strftime("%H:%M"), arrival=arrive.strftime("%H:%M"),
+                         date=depart.date().isoformat(), arrival_date=arrive.date().isoformat())
+            if self.flow.review.is_active:
+                expires = max(0, (depart - self.airline.clock()).total_seconds())
         return {
             "version": self.version, "phase": self.phase, "reply": self.reply,
             "history": list(self.history), "activity": list(self.events),
             "booking": self.airline.snapshot(), "choices": self._choices(),
-            "offer": asdict(self.offer) if self.offer else None,
+            "offer": offer, "expires_in": expires,
             "decision": self.decision if self.flow.review.is_active and self.direct else "",
             "deadline": self.due,
         }
@@ -187,19 +206,23 @@ class Call:
             self.due = ""
             return self._search()
 
+        available = self.airline.options() if self.offer else []
+        if self.offer and self.offer not in available:
+            if any(o.id == self.offer.id for o in available):
+                return ("Dieses Angebot hat sich geändert. " if self.german
+                        else "That offer has changed. ") + self._search()
+            return self._expired()
+        if self.flow.choose.is_active and text in {"yes", "yes please", "ja", "ja bitte"}:
+            return self._search()
         if self.offer and approved(raw, self.offer.kind):
             if not self.direct:
                 return ("I can’t verify approval on this channel. I haven’t changed the booking. "
                         "Say “talk to a person” to open a service case.")
             if not decision or decision != self.decision:
                 return "Please check the current option. " + self._readback()
-            if self.offer not in self.airline.options():
-                self._withdraw()
-                return ("Dieses Angebot hat sich geändert. " if self.german
-                        else "That offer has changed. ") + self._search()
             self.flow.submit()
             self.events.append(f"Approval received for {self.offer.number}")
-            outcome = self.airline.commit(self.offer.id, self.decision)
+            outcome = self.airline.commit(self.offer.id, self.decision, expected=self.offer)
             if outcome in ("sold_out", "rejected"):
                 self.flow.refresh()
                 self.offer = None
@@ -225,7 +248,7 @@ class Call:
             return self._search("rail")
         if re.search(r"\b(later|second|last flight|next flight|other flight|späteren?|späterer|318)\b", text):
             return self._search("later")
-        if re.search(r"\b(flight|flights|fly|earlier|earliest|first|plane|options|rebook|204|start over|flug|umbuchen)\b", text):
+        if re.search(r"\b(flight|flights|fly|earlier|earliest|first|plane|options|alternatives|alternativen|rebook|204|start over|flug|umbuchen)\b", text):
             return self._search()
         if re.search(r"\b(repeat|again|pardon|sorry|what time)\b", text):
             return self._readback() if self.offer else self._resume()
@@ -249,9 +272,12 @@ class Call:
         self._withdraw()
         self.misses = 0
         options = self.airline.options()
-        flights = [o for o in options if o.kind == "flight" and (
-            not self.due or o.arrival < self.due or (o.arrival == self.due and not self.strict)
-        )]
+        today = self.airline.clock().astimezone(BERLIN).date()
+        flights = sorted((o for o in options if o.kind == "flight" and (
+            not self.due or (o.arrival_at.date() == today and
+                             (o.arrival_at.strftime("%H:%M") < self.due if self.strict else
+                              o.arrival_at.strftime("%H:%M") <= self.due))
+        )), key=lambda o: o.departure_at)
         rail = next((o for o in options if o.kind == "rail"), None)
         reason = ""
         if preference == "rail":
@@ -269,16 +295,29 @@ class Call:
         self.events.append(f"Offered {self.offer.number}")
         return reason + self._readback()
 
+    def _date(self, when):
+        if self.german:
+            months = "Januar Februar März April Mai Juni Juli August September Oktober November Dezember"
+            return f"{when.day}. {months.split()[when.month - 1]}"
+        return f"{when:%B} {when.day}"
+
     def _readback(self):
         o = self.offer
+        arrival = ""
+        if o.kind == "flight":
+            arrival = o.arrival_at.strftime("%H:%M")
+            if o.departure_at.date() != o.arrival_at.date():
+                arrival += (" Uhr am " if self.german else " on ") + self._date(o.arrival_at)
+            elif self.german:
+                arrival += " Uhr"
         if self.german:
             detail = ("Ein Sitzplatz ist nicht garantiert." if o.kind == "rail"
-                      else f"Sie kommen um {o.arrival} Uhr an. Die Umbuchung ist kostenlos.")
+                      else f"Sie kommen um {arrival} an. Die Umbuchung ist kostenlos.")
             return detail + " " + self._confirmation()
         if o.kind == "rail":
             return ("I can issue a free rail voucher for both of you instead of flying. "
                     "It doesn’t guarantee a seat or arrival time. " + self._resume())
-        return (f"You’ll arrive at {o.arrival} local time at no extra cost. " + self._confirmation())
+        return (f"You’ll arrive at {arrival} local time at no extra cost. " + self._confirmation())
 
     def _resume(self):
         if not self.offer:
@@ -292,8 +331,8 @@ class Call:
                 return "Soll ich Ihnen beiden statt des Fluges einen kostenlosen Bahn-Gutschein nach München ausstellen?"
             return "Shall I issue a free train voucher to Munich for both of you instead of flying?"
         if self.german:
-            return f"Soll ich Sie beide auf {o.number} nach München am 16. Dezember um {o.departure} Uhr umbuchen?"
-        return f"Shall I rebook both of you on {o.number} to Munich on December 16 at {o.departure}?"
+            return f"Soll ich Sie beide auf {o.number} nach München am {self._date(o.departure_at)} um {o.departure_at:%H:%M} Uhr umbuchen?"
+        return f"Shall I rebook both of you on {o.number} to Munich on {self._date(o.departure_at)} at {o.departure_at:%H:%M}?"
 
     def _resolve(self):
         if self.airline.status(self.decision) == "confirmed":
@@ -305,12 +344,12 @@ class Call:
                     if self.offer.kind == "rail":
                         return f"Ihr Bahn-Gutschein ist {record['receipt']}. Bitte holen Sie Ihr Gepäck ab."
                     return (f"Sie sind beide auf {self.offer.number} umgebucht. "
-                            f"Abflug um {self.offer.departure} Uhr. Ihr Beleg ist {record['receipt']}.")
+                            f"Abflug am {self._date(self.offer.departure_at)} um {self.offer.departure_at:%H:%M} Uhr. Ihr Beleg ist {record['receipt']}.")
                 if self.offer.kind == "rail":
                     return (f"Your rail voucher is {record['receipt']}. Collect your bags and show the voucher "
                             "at the Berlin Hauptbahnhof ticket desk for tickets. No seat is reserved.")
-                return (f"You’re both rebooked on {self.offer.number}, leaving Berlin at {self.offer.departure} "
-                        f"today. Your receipt is {record['receipt']}. Check the departure board for your gate.")
+                return (f"You’re both rebooked on {self.offer.number}, leaving Berlin at {self.offer.departure_at:%H:%M} "
+                        f"on {self._date(self.offer.departure_at)}. Your receipt is {record['receipt']}. Check the departure board for your gate.")
         self.events.append("Outcome unresolved · further changes blocked")
         return ("I can’t verify whether the change went through. I won’t make another change. "
                 "Say “check status” or “talk to a person”.")

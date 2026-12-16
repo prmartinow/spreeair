@@ -1,7 +1,17 @@
 """One fictional disrupted booking per rehearsal. All times are local to Germany."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta
 from threading import Lock
+from zoneinfo import ZoneInfo
+
+
+BERLIN = ZoneInfo("Europe/Berlin")
+
+
+def berlin_now():
+    return datetime.now(BERLIN)
 
 
 @dataclass(frozen=True)
@@ -12,6 +22,28 @@ class Offer:
     departure: str
     arrival: str
     description: str
+    service_date: date = date(2026, 12, 16)
+    delay_minutes: int = 0
+    status: str = "scheduled"
+    actual_departure: datetime | None = None
+
+    @property
+    def departure_at(self):
+        scheduled = datetime.combine(self.service_date, time.fromisoformat(self.departure), BERLIN)
+        return scheduled + timedelta(minutes=self.delay_minutes)
+
+    @property
+    def arrival_at(self):
+        arrival = datetime.combine(self.service_date, time.fromisoformat(self.arrival), BERLIN)
+        if self.arrival < self.departure:
+            arrival += timedelta(days=1)
+        return arrival + timedelta(minutes=self.delay_minutes)
+
+    def eligible(self, now):
+        return self.kind == "rail" or (
+            self.status in {"scheduled", "delayed"} and self.actual_departure is None
+            and self.delay_minutes >= 0 and self.departure_at > now
+        )
 
 
 SCENARIOS = ("standard", "rail_only", "seat_lost", "reply_lost", "pending", "desk_busy")
@@ -32,10 +64,11 @@ _RECEIPTS = {"SP204": "TK-204", "SP318": "TK-318", "RAIL": "RV-4826"}
 class Airline:
     """Atomic booking operations. The caller must collect consent before commit."""
 
-    def __init__(self, scenario: str = "standard"):
+    def __init__(self, scenario: str = "standard", *, clock: Callable[[], datetime] | None = None):
         if scenario not in SCENARIOS:
             raise ValueError("Unknown airline scenario")
         self.scenario = scenario
+        self.clock = clock or berlin_now
         self._lock = Lock()
         self._verified = False
         self._available = [RAIL] if scenario == "rail_only" else [*FLIGHTS, RAIL]
@@ -55,9 +88,10 @@ class Airline:
 
     def options(self) -> list[Offer]:
         with self._lock:
-            return self._available.copy() if self._open() else []
+            now = self.clock()
+            return [o for o in self._available if o.eligible(now)] if self._open() else []
 
-    def commit(self, offer_id: str, operation_id: str) -> str:
+    def commit(self, offer_id: str, operation_id: str, *, expected: Offer | None = None) -> str:
         """Bind each submitted key to one offer, even when inventory runs out."""
         with self._lock:
             if not self._verified or not isinstance(operation_id, str) or not operation_id.strip():
@@ -67,7 +101,9 @@ class Airline:
                 return outcome if offer_id == prior_id else "rejected"
 
             offer = next((o for o in self._available if o.id == offer_id), None)
-            if not self._open() or offer is None:
+            if not self._open() or offer is None or not offer.eligible(self.clock()):
+                return "rejected"
+            if expected is not None and offer != expected:
                 return "rejected"
 
             if self.scenario == "seat_lost" and offer.kind == "flight" and not self._operations:

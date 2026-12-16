@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 
 const hosted = process.env.SPREEAIR_TEST_URL;
-const base = new URL(hosted || "http://127.0.0.1:8796/");
+const base = new URL(hosted || "http://127.0.0.1:18896/");
 if (hosted) {
   assert(base.protocol === "https:" && !base.username && !base.password &&
     !base.search && !base.hash && base.pathname.endsWith("/"), "Expected the HTTPS login page URL");

@@ -111,7 +111,31 @@ function controls() {
     "Tap Talk to speak. Pause to send your reply.";
 }
 
+let expiryTimer;
+async function refreshExpired(current, version) {
+  if (state !== current || state.version !== version) return;
+  if (voice.state === "speaking") voice.cancel();
+  // Disable the old action immediately, even if the network is unavailable.
+  state.decision = "";
+  el("quick").replaceChildren();
+  el("result").textContent = "Refreshing departures…";
+  try {
+    const latest = await api(path());
+    if (state !== current || state.version !== version) return;
+    Object.assign(state, latest);
+    render();
+  } catch {
+    if (state === current && state.version === version)
+      el("fault").textContent = "Offer expired. Ask for the latest departures.";
+  }
+}
+
 function render() {
+  clearTimeout(expiryTimer);
+  if (state.expires_in != null) {
+    expiryTimer = setTimeout(refreshExpired, Math.min(2147483647, state.expires_in * 1000 + 25),
+      state, state.version);
+  }
   const transcript = el("transcript");
   transcript.replaceChildren();
   state.history.forEach(({role, text}, i) => {
@@ -162,7 +186,7 @@ function render() {
     title = o.kind === "rail" ? "Rail voucher · 2 travellers" : o.number + " · " + o.departure + " → " + o.arrival;
     detail = b.receipt ? "Receipt " + b.receipt + " · One change verified." :
       o.kind === "rail" ? "Free instead of flying. No seat or departure guaranteed." :
-      "Both travellers · No extra charge";
+      o.date + (o.date === o.arrival_date ? "" : " → " + o.arrival_date) + " · Both travellers · No extra charge";
     if (state.deadline && !b.receipt) detail += " · Arrival target " + state.deadline;
   } else if (state.phase === "identify") {
     detail = "Enter the demo code to check your flight and see each action the airline takes.";

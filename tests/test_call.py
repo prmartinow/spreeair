@@ -6,6 +6,9 @@ from spreeair.airline import Airline
 from spreeair.call import Call, StaleTurn
 
 
+pytestmark = pytest.mark.usefixtures("rehearsal_clock")
+
+
 def review(scenario="standard", *, direct=True):
     call = Call(Airline(scenario), direct=direct)
     state = call.turn("four eight two six", version=0)
@@ -180,3 +183,35 @@ def test_one_short_answer_is_never_replayed_after_a_pending_submission():
     waiting = respond(call, offer, "Ja, bitte")
     assert waiting["phase"] == "waiting"
     assert respond(call, waiting, "Yes")["booking"]["attempts"] == 1
+
+
+def test_delay_and_next_day_are_spoken_and_displayed(rehearsal_clock):
+    from dataclasses import replace
+    from datetime import date
+
+    desk = Airline(clock=lambda: rehearsal_clock[0])
+    flight = desk._available[0]
+    rehearsal_clock[0] = rehearsal_clock[0].replace(hour=19, minute=30)
+    desk._available = [replace(flight, delay_minutes=70, status="delayed")]
+    delayed = Call(desk).turn("4826")
+    assert delayed["offer"]["departure"] == "19:40"
+    assert "19:40" in delayed["reply"] and "20:50" in delayed["reply"]
+    rehearsal_clock[0] = rehearsal_clock[0].replace(hour=23, minute=59)
+    for german in (False, True):
+        desk._available = [replace(flight, service_date=date(2026, 12, 17), departure="00:05")]
+        state = Call(desk).turn("Hallo, Buchungscode 4826" if german else "4826")
+        assert state["offer"]["date"] == "2026-12-17"
+        assert ("17. Dezember" if german else "December 17") in state["reply"]
+        assert state["expires_in"] == 360
+
+
+@pytest.mark.parametrize("reply", ["Yes", "Repeat", "Baggage?"])
+def test_expired_review_cannot_be_approved_or_replayed(rehearsal_clock, reply, monkeypatch):
+    call, state = review()
+    rehearsal_clock[0] = rehearsal_clock[0].replace(hour=18, minute=30)
+    monkeypatch.setattr(call.airline, "commit", lambda *a, **k: pytest.fail("expired submission"))
+    stale = respond(call, state, reply)
+    assert not stale["decision"] and not stale["offer"]
+    assert "SP 204" not in stale["reply"] and "alternatives" in stale["reply"]
+    assert stale["booking"]["attempts"] == 0
+    assert respond(call, stale, "Yes")["offer"]["id"] == "SP318"

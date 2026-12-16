@@ -5,6 +5,9 @@ import pytest
 from spreeair.airline import Airline, RAIL
 
 
+pytestmark = pytest.mark.usefixtures("rehearsal_clock")
+
+
 def booking(scenario="standard"):
     airline = Airline(scenario)
     assert airline.verify("4826")
@@ -109,3 +112,30 @@ def test_concurrent_commits_have_one_business_effect(duplicate):
         results = list(pool.map(submit, range(16)))
     assert results.count("confirmed") == (16 if duplicate else 1)
     assert desk.snapshot()["writes"] == desk.snapshot()["attempts"] == 1
+
+
+@pytest.mark.parametrize("hour, minute", [(18, 30), (19, 30)])
+def test_departure_is_exclusive_and_never_submitted(hour, minute, rehearsal_clock):
+    rehearsal_clock[0] = rehearsal_clock[0].replace(hour=hour, minute=minute)
+    desk = booking()
+    assert [o.id for o in desk.options()] == ["SP318", "RAIL"]
+    assert desk.commit("SP204", "late") == "rejected"
+    assert desk.snapshot()["attempts"] == 0
+
+
+def test_delay_never_resurrects_a_cancelled_or_departed_flight(rehearsal_clock):
+    from dataclasses import replace
+
+    desk = booking()
+    flight = desk.options()[0]
+    rehearsal_clock[0] = rehearsal_clock[0].replace(hour=19)
+    delayed = replace(flight, status="delayed", delay_minutes=60)
+    desk._available = [delayed]
+    assert desk.options() == [delayed]
+    assert desk.commit("SP204", "old-terms", expected=flight) == "rejected"
+    for change in ({"status": "cancelled"}, {"status": "departed"},
+                   {"actual_departure": rehearsal_clock[0]}):
+        desk._available = [replace(delayed, **change)]
+        assert not desk.options()
+        assert desk.commit("SP204", "departed") == "rejected"
+    assert desk.snapshot()["attempts"] == 0
