@@ -65,6 +65,35 @@ export PLAYWRIGHT_BROWSERS_PATH="$PWD/.browser/pw"
 NODE_PATH="$PWD/.browser/node_modules" node tests/voice.cjs
 ```
 
+### Check a hosted rehearsal
+
+In Bash, set and export `SPREEAIR_TEST_URL` to the final HTTPS entry page, including its trailing slash. The browser check requires the exact URL and rejects redirects to other login pages. Run it against a synthetic rehearsal you control. It submits audio and changes simulated bookings.
+
+```bash
+read -rsp 'Demo entry code ' entry_code
+printf '%s\n' "$entry_code" | NODE_PATH="$PWD/.browser/node_modules" node tests/voice.cjs
+unset entry_code
+```
+
+The check signs in, follows the three microphone scenarios and clears the session. The next API call must receive a 401 and the browser must return to the entry page.
+
+## Host the simulator
+
+Run `python3 scripts/setup-speech.py` and `python3 scripts/setup-playback.py` first. With Podman installed, `bash deploy/build.sh HEAD` builds an image from the committed revision and verified model files. The container runs a single worker on port 8080. Place it behind a trusted HTTPS proxy. Block direct connections to the container, preserve Host and Origin, and forward the original scheme. Use an isolated deployment without outbound access for offline speech.
+
+| Setting | Meaning |
+| --- | --- |
+| `SPREEAIR_PUBLIC_HOST` | Exact public hostname without scheme, path or port |
+| `SPREEAIR_PUBLIC_PATH` | External path such as `/demo/` if the proxy strips that prefix, otherwise `/` |
+| `SPREEAIR_CODE_SHA256` | Private lowercase SHA-256 digest of the UTF-8 entry code without a newline |
+| `FORWARDED_ALLOW_IPS` | Trusted proxy address or network only |
+
+Use a random event code and protect its digest. Short codes can be guessed. The gate covers the dashboard, assets, audio and API. Login sessions expire after four hours. Restarting the process clears logins and simulated calls. For code rotation, replace the secret and restart the deployment. The local launcher is a separate, ungated loopback preview.
+
+### Optional wispr transcription
+
+Leave `SPREEAIR_WISPR_PORT` unset for Vosk. On a private test instance, set it only if an authorized adapter already listens on that loopback port. The adapter owns service authentication. It must support `GET /readyz` and `POST /transcribe` with a multipart `audio` file containing mono 16 kHz PCM16 WAV. Return a JSON object with a `text` string. The application sends audio to that adapter once per turn and allows typed replies if recognition fails. Use synthetic clips for testing.
+
 ## Credits
 
 - [DM Sans](https://github.com/googlefonts/dm-fonts) by the DM Sans Project Authors, [SIL Open Font License 1.1](web/DM-Sans-LICENSE.txt).
