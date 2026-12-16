@@ -13,6 +13,7 @@ from spreeair.stream import OUTPUT_RATE, ReplyPacing
 CASES = {
     "en": (
         "Could you say that more slowly?",
+        "Your voucher code is B. Four eight. Two six.",
         "Flight S P R, two three. To Munich. December sixteenth. At seven thirty P M, Berlin time.",
         [
             "I’m SpreeAir’s AI assistant. You can speak English or German. How can I help?",
@@ -23,6 +24,10 @@ CASES = {
             "Nineteen seventy one.",
             "What town do you live in?",
             "Leipzig.",
+            "I can offer a replacement flight.",
+            "Does that mean you already changed my booking?",
+            "No. I will only change your booking if you agree.",
+            "What's the flight?",
             "Shall I rebook you free of charge on flight S P R two three to Munich on December sixteenth at seven thirty P M?",
             "Yes please.",
             "Your booking is being processed. One moment, please.",
@@ -33,6 +38,7 @@ CASES = {
     ),
     "de": (
         "Bitte etwas langsamer.",
+        "Ihr Gutscheincode lautet B. Vier acht. Zwei sechs.",
         "Flug S P R, zwei drei. Nach München. Am sechzehnten Dezember. Um neunzehn Uhr dreißig, Berliner Zeit.",
         [
             "Ich bin die KI-Assistentin von SpreeAir. Sie können Deutsch oder Englisch sprechen. Wie kann ich helfen?",
@@ -43,6 +49,10 @@ CASES = {
             "Neunzehnhunderteinundsiebzig.",
             "Wo wohnen Sie?",
             "Leipzig.",
+            "Ich kann Ihnen einen Ersatzflug anbieten.",
+            "Haben Sie mich jetzt schon umgebucht?",
+            "Nein. Erst wenn Sie zustimmen, ändere ich Ihre Buchung.",
+            "Welcher Flug ist es?",
             "Soll ich Sie kostenlos auf Flug S P R zwei drei nach München am sechzehnten Dezember um neunzehn Uhr dreißig umbuchen?",
             "Ja bitte.",
             "Die Buchung wird gerade bearbeitet. Einen Moment bitte.",
@@ -71,19 +81,26 @@ def save(path, pcm):
     print(path.name, round(len(pcm) / (OUTPUT_RATE * 2), 2), "seconds", flush=True)
 
 
-def rehearse(lang, model, directory):
-    voice = PiperVoice.load(model)
-    prompt, details, script = CASES[lang]
+def comparison(voice, prompt, details, directory, prefix):
     normal = render(voice, details)
     pace = ReplyPacing()
     pace.request(prompt)
-    slower = b"".join(pace.packets(normal))
-    assert len(normal) < len(slower) <= len(normal) + int(.7 * OUTPUT_RATE * 2)
-    save(directory / f"{lang}-ordinary.wav", normal)
-    save(directory / f"{lang}-repeat.wav", slower)
-    save(directory / f"{lang}-compare.wav", normal + bytes(OUTPUT_RATE * 2) + slower)
+    slower = b"".join(pace.render(normal)) + b"".join(pace.finish())
+    assert len(normal) * 1.10 < len(slower) < len(normal) * 1.4
+    save(directory / f"{prefix}-ordinary.wav", normal)
+    save(directory / f"{prefix}-repeat.wav", slower)
+    save(directory / f"{prefix}-compare.wav", normal + bytes(OUTPUT_RATE * 2) + slower)
+    return normal, slower
+
+
+def rehearse(lang, model, directory):
+    voice = PiperVoice.load(model)
+    prompt, voucher, details, script = CASES[lang]
+    normal, slower = comparison(voice, prompt, details, directory, lang)
+    comparison(voice, prompt, voucher, directory, lang + "-voucher")
+    assert all(line.count("?") <= 1 for line in script)
     turns = [render(voice, line) for line in script]
-    turns[8:8] = [normal, render(voice, prompt), slower]
+    turns[12:12] = [normal, render(voice, prompt), slower]
     turns.insert(-3, bytes(OUTPUT_RATE * 2 * 25))
     call = bytes(OUTPUT_RATE).join(turns)
     assert len(call) < 270 * OUTPUT_RATE * 2
