@@ -383,6 +383,12 @@ class TestPartner(IsolatedAsyncioTestCase, MockAirline):
             assert len((await self.api.fluege())["fluege"]) == 1
 
     async def test_hotel_needs_new_consent_when_berlin_day_changes(self):
+        class BerlinClock(datetime):
+            @classmethod
+            def now(cls, tz):
+                return cls(2026, 12, 16, 23, 59, 58, tzinfo=tz)
+
+        self.enterContext(patch("spreeair.partner.datetime", BerlinClock))
         api = self.make_api(today=None, allow_writes=True)
         await self.verify(api)
         self.flights.clear()
