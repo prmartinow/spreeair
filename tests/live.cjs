@@ -87,9 +87,16 @@ async function exercise(browser) {
   await wait(() => first.frames.length > count);
   send({type: "state", state: "thinking"});
   send({type: "transcript", role: "user", text: "Mein Flug wurde gestrichen."});
-  send({type: "tool", text: "Flüge gesucht"});
+  const tool = (name, status, text, outcome) => send({type: "tool", name, status, text, outcome});
+  tool("fluege", "started", "Freie Ersatzflüge");
+  tool("suche", "started", "Namenssuche");
+  await page.locator(".tool.pending").nth(1).waitFor();
+  tool("suche", "error", "Namenssuche", "hotel");
+  tool("fluege", "success", "Freie Ersatzflüge", "umbuchung");
   send({type: "transcript", role: "assistant", text: "Gern. <b>Wohin</b> möchten Sie fliegen?"});
-  await page.waitForSelector("#transcript .entry p");
+  await page.waitForSelector("#transcript .entry:not(.you) p");
+  assert.deepEqual(await page.locator(".tool").allTextContents(), ["Freie Ersatzflüge", "Namenssuche · Fehler"]);
+  assert.equal(await page.locator(".tool.pending, .tool.verified").count(), 0);
   assert.equal(await page.locator("#transcript b").count(), 0);
   assert.match(await page.textContent("#status"), /Moment/);
   const packet = Buffer.alloc(44100);
@@ -116,6 +123,24 @@ async function exercise(browser) {
   await page.waitForSelector("#mute:enabled");
   assert.match(await page.textContent("#mode"), /geändert/);
   assert.equal(await page.textContent("#transcript"), "");
+  const confirm = (status, outcome) => tool("bestaetigen", status, "Entscheidung zum Vorschlag", outcome);
+  confirm("error", "hotel");
+  confirm("success");
+  confirm("success", "constructor");
+  confirm("started", "hotel");
+  await page.waitForSelector(".tool.pending");
+  assert.equal(await page.locator(".verified").count(), 0);
+  confirm("success", "hotel");
+  for (const outcome of ["umbuchung", "bahn-gutschein", "rueckruf"]) {
+    confirm("started");
+    confirm("success", outcome);
+  }
+  await page.locator(".verified").nth(3).waitFor();
+  assert.equal(await page.locator(".tool").count(), 7);
+  assert.deepEqual(await page.locator(".verified").allTextContents(), [
+    "✓ Hotelgutschein ausgestellt", "✓ Flug umgebucht", "✓ Bahn-Gutschein ausgestellt", "✓ Rückruf angefordert",
+  ]);
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   calls[1].ws.send(Buffer.alloc(4800));
   send({type:"end"});
   await page.waitForSelector("#setup");
@@ -137,7 +162,7 @@ async function exercise(browser) {
   await page.waitForFunction(() => tracks.every(t => t.readyState === "ended"));
   assert.equal(calls.length, 3);
   assert.deepEqual(errors, []);
-  console.log("Live call passed: consent, synthetic audio, mute, transcript, interruption, hangup and errors");
+  console.log("Live call passed: consent, synthetic audio, mute, transcript, verified outcomes, interruption, hangup and errors");
 }
 
 (async () => {

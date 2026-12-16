@@ -72,14 +72,43 @@ function draw(time = 0) {
 
 new ResizeObserver(() => { if (!current) draw(); }).observe(wave);
 
-function append(message) {
+const outcomes = new Map([
+  ["umbuchung", "Flug umgebucht"],
+  ["hotel", "Hotelgutschein ausgestellt"],
+  ["bahn-gutschein", "Bahn-Gutschein ausgestellt"],
+  ["rueckruf", "Rückruf angefordert"],
+]);
+
+function toolEntry(pending, message) {
+  const {name, status, text, outcome} = message;
+  const entry = pending.get(name) || document.createElement("div");
+  entry.className = "tool";
+  entry.textContent = text;
+  if (status === "started") {
+    pending.set(name, entry);
+    entry.classList.add("pending");
+    entry.textContent = text + " …";
+  } else {
+    pending.delete(name);
+    if (status === "error") {
+      entry.classList.add("failed");
+      entry.textContent = text + " · Fehler";
+    } else if (name === "bestaetigen" && status === "success" && outcomes.has(outcome)) {
+      entry.classList.add("verified");
+      entry.textContent = "✓ " + outcomes.get(outcome);
+    }
+  }
+  return entry;
+}
+
+function append(call, message) {
   if (!message.text?.trim()) return;
   const follow = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 60;
-  const entry = document.createElement("div");
+  let entry;
   if (message.type === "tool") {
-    entry.className = "tool";
-    entry.textContent = message.text;
+    entry = toolEntry(call.pending, message);
   } else {
+    entry = document.createElement("div");
     const user = message.role === "user";
     entry.className = user ? "entry you" : "entry";
     const name = document.createElement("span");
@@ -91,7 +120,7 @@ function append(message) {
   }
   $("empty").hidden = true;
   transcript.hidden = false;
-  transcript.append(entry);
+  if (!entry.isConnected) transcript.append(entry);
   if (follow) transcript.scrollTop = transcript.scrollHeight;
 }
 
@@ -180,7 +209,7 @@ function receive(call, data) {
       break;
     case "transcript":
     case "tool":
-      return append(msg);
+      return append(call, msg);
     case "clear":
       clearAudio(call);
       call.state = "listening";
@@ -227,7 +256,9 @@ function connect(call) {
 async function start(event) {
   event.preventDefault();
   if (current || !consent.checked) return;
-  const call = current = { sources: new Set(), next: 0, rate: 24000, state: "connecting", muted: false };
+  const call = current = {
+    sources: new Set(), pending: new Map(), next: 0, rate: 24000, state: "connecting", muted: false,
+  };
   $("fault").textContent = "";
   $("setup").hidden = true;
   $("active").hidden = false;
