@@ -279,7 +279,7 @@ class TestHotline(IsolatedAsyncioTestCase):
 @pytest.mark.parametrize("phrase", [
     "Ja, bitte buchen Sie mich verbindlich auf diesen Flug um.", "Ja, bitte.",
     "Ja.", "Gerne", "Ja, machen Sie das bitte!", "Ich bestätige die Umbuchung.",
-    "Yes, please.", "Yes", "Go ahead", "Yes, please do.",
+    "Yes, please.", "Yes", "Okay, mach das.", "OK mach das!", "Go ahead", "Yes, please do.",
 ])
 def test_clear_answers(phrase):
     assert hotline.clear_consent(phrase)
@@ -287,6 +287,7 @@ def test_clear_answers(phrase):
 
 @pytest.mark.parametrize("phrase", [
     "", "Nur wenn", "Nein", "Nicht umbuchen", "Ja, aber", "Yes if it's free",
+    "What does it cost?", "Okay, mach das?", "Okay, mach das nur wenn es gratis ist",
     "Ja, halt!", "Ja?", "Ja, lieber den anderen.", "Ich weiß nicht", "Bitte?",
 ])
 def test_ambiguous_answers(phrase):

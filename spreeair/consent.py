@@ -35,7 +35,7 @@ def asks_about(action: str, speech: str, question: str) -> bool:
 _CONFIRM = re.compile(
     r"(?:(?:ja|yes) )?(?:(?:bitte|please) )?(?:"
     r"ja|ja bitte|bitte|gerne?|sehr gerne?|genau|einverstanden|in ordnung|"
-    r"das passt|das ist in ordnung|das möchte ich|machen sie das(?: bitte)?|"
+    r"(?:ok|okay) mach das|das passt|das ist in ordnung|das möchte ich|machen sie das(?: bitte)?|"
     r"ich (?:bestätige(?: das| die (?:kostenlose )?umbuchung)?|stimme zu)|"
     r"(?:buchen sie (?:mich )?(?:bitte )?(?:verbindlich )?(?:auf diesen flug )?um)|"
     r"yes|yes please|please|go ahead|do (?:it|that)|that works|"
