@@ -274,14 +274,15 @@ def test_invalid_call_capacity_fails_at_startup(monkeypatch, limit):
         make_app(None, None)
 
 
-def test_audio_frames_and_interruption():
+@pytest.mark.parametrize("tempo", [1.0, 1.10])
+def test_audio_frames_and_interruption(tempo):
     pytest.importorskip("livekit.agents")
     from livekit import rtc
     from spreeair.stream import Speaker
 
     async def run():
         packets = []
-        speaker = Speaker(packets.append)
+        speaker = Speaker(packets.append, tempo=tempo)
         frame = rtc.AudioFrame(bytes(960), 24000, 1, 480)
         await speaker.capture_frame(frame)
         speaker.flush()
@@ -291,7 +292,9 @@ def test_audio_frames_and_interruption():
         speaker.clear_buffer()
         result = await asyncio.wait_for(speaker.wait_for_playout(), 0.5)
         assert result.interrupted and result.playback_position <= 0.02
-        assert packets == [bytes(960), bytes(960), {"type": "clear"}]
+        # A buffered clip is discarded before emission when interrupted.
+        expected = 2 if tempo == 1 else 1
+        assert packets == [bytes(960)] * expected + [{"type": "clear"}]
 
     asyncio.run(run())
 
@@ -339,7 +342,7 @@ def test_slow_repeat_can_be_interrupted_without_replaying_old_audio():
 
     async def run():
         packets = []
-        speaker = Speaker(packets.append)
+        speaker = Speaker(packets.append, tempo=1.0)
         tone = b"\x00\x40" * 480
         # A negative final tone must never reach the caller after interruption.
         pcm = tone + bytes(960 * 5) + b"\x00\xc0" * 480
@@ -427,3 +430,37 @@ def test_barge_in_discards_queued_speech_but_keeps_transcripts_and_receipts():
     for packet in [b"first", transcript, b"second", receipt, clear, b"new reply"]:
         _queue_packet(packets, packet)
     assert [packets.get_nowait() for _ in range(4)] == [transcript, receipt, clear, b"new reply"]
+
+
+def test_natural_speech_preserves_pitch_and_tail_and_relaxes_for_realtime_input(monkeypatch):
+    pytest.importorskip("livekit.agents")
+    from array import array
+    from math import pi, sin
+    from livekit import rtc
+    from spreeair import stream
+
+    rate = stream.OUTPUT_RATE
+    tone = array("h", (int(12000 * sin(2 * pi * 440 * i / rate)) for i in range(rate))).tobytes()
+    natural = stream.ReplyPacing(stream.NATURAL_TEMPO)
+    pcm = b"".join(natural.render(tone)) + b"".join(natural.finish())
+    samples = memoryview(pcm).cast("h")
+    assert len(samples) / rate == pytest.approx(1 / 1.10, abs=.025)
+    assert max(samples[:480]) > 8000 and max(samples[-480:]) > 8000
+    middle = samples[2400:-2400]
+    cycles = sum(a < 0 <= b for a, b in zip(middle, middle[1:]))
+    assert cycles * rate / len(middle) == pytest.approx(440, abs=3)
+
+    async def run():
+        elapsed = 0.0
+        monkeypatch.setattr(stream, "monotonic", lambda: elapsed)
+        packets = []
+        speaker = stream.Speaker(packets.append)
+        # A provider that delivers only 20 ms per 20 ms cannot sustain 1.10x.
+        for start in range(0, len(tone), 960):
+            await speaker.capture_frame(rtc.AudioFrame(tone[start:start + 960], rate, 1, 480))
+            elapsed += .02
+        speaker.flush()
+        await asyncio.wait_for(speaker.wait_for_playout(), 1)
+        assert .96 < len(b"".join(packets)) / len(tone) < 1.02
+
+    asyncio.run(run())

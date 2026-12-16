@@ -182,6 +182,11 @@ Nur bei name_pruefen um eine getippte Korrektur wie auf der Buchung bitten. Kein
 VOICE_INSTRUCTIONS = """
 Nur im Gespräch und nur bei name_pruefen nach erfolgloser Suche bei Bedarf den unklaren
 Namen buchstabieren lassen.
+Sprich in natürlichem, flüssigem Gesprächstempo wie am Telefon. Antworte direkt, ohne
+gedehnte Silben oder künstliche Pausen. Sprich Flugnummern, Uhrzeiten und Codes deutlich.
+""".strip()
+
+SLOW_REPEAT_INSTRUCTIONS = """
 Bei „Bitte etwas langsamer“ oder „Could you say that more slowly?“ nur das Gewünschte
 langsamer wiedergeben. Erst die aktuell gültigen Daten prüfen. Keine alte Aufnahme abspielen.
 Setze kurze Sprechpausen zwischen Flugnummer, Ziel, vollständigem Datum und Berliner Ortszeit.
@@ -228,6 +233,7 @@ class Hotline(Agent):
     def __init__(self, partner: Partner, model: RealtimeModel, on_tool: ToolCallback | None,
                  language: str = "en"):
         self._chat = not model.capabilities.audio_output
+        self.slow_repeats = not self._chat and _slow_repeats_enabled()
         self._language = _language(language)
         # The browser shows this opening line in chat. Voice calls speak GREETINGS instead.
         self.welcome = WELCOMES[self._language] if self._chat else ""
@@ -564,8 +570,14 @@ def _language(value: str) -> str:
     return "de" if value == "de" else "en"
 
 
+def _slow_repeats_enabled():
+    return os.environ.get("SPREEAIR_SLOW_REPEATS") == "1"
+
+
 def _instructions(text_only: bool, language: str = "en") -> str:
     text = INSTRUCTIONS + "\n\n" + (CHAT_INSTRUCTIONS if text_only else VOICE_INSTRUCTIONS)
+    if not text_only and _slow_repeats_enabled():
+        text += "\n\n" + SLOW_REPEAT_INSTRUCTIONS
     # The opening language follows the caller's selection. The caller can still switch.
     return text.replace(LANGUAGE_RULES["de"], LANGUAGE_RULES[_language(language)], 1)
 

@@ -643,8 +643,9 @@ def test_callback_requires_its_own_question_and_receipt(monkeypatch, airline, la
     ("en", "Could you say that more slowly?", "What does this mean?"),
     ("de", "Bitte etwas langsamer.", "Was heißt das?"),
 ])
+@pytest.mark.parametrize("allow_repeat", [False, True])
 def test_one_slow_reply_through_voice_bridge(monkeypatch, airline, draining_bridge, language,
-                                             request_text, next_turn):
+                                             request_text, next_turn, allow_repeat):
     """Drive the provider's final transcript and measure the actual browser PCM."""
     from array import array
     from math import pi, sin
@@ -655,6 +656,12 @@ def test_one_slow_reply_through_voice_bridge(monkeypatch, airline, draining_brid
     code = secrets.token_urlsafe(24)
     monkeypatch.setenv("SPREEAIR_PUBLIC_HOST", "hotline.example")
     monkeypatch.setenv("SPREEAIR_CODE_SHA256", hashlib.sha256(code.encode()).hexdigest())
+    if allow_repeat:
+        monkeypatch.setenv("SPREEAIR_SLOW_REPEATS", "1")
+    else:
+        monkeypatch.delenv("SPREEAIR_SLOW_REPEATS", raising=False)
+    assert (hotline.SLOW_REPEAT_INSTRUCTIONS in hotline._instructions(False, language)) == allow_repeat
+    assert hotline.SLOW_REPEAT_INSTRUCTIONS not in hotline._instructions(True, language)
     tone = array("h", (int(11000 * sin(2 * pi * 440 * i / 24000)) for i in range(9600))).tobytes()
     prompts = iter([request_text, next_turn])
 
@@ -697,10 +704,10 @@ def test_one_slow_reply_through_voice_bridge(monkeypatch, airline, draining_brid
                     if message.get("role") == "assistant":
                         break
                 assert heard == [prompt]
-                if prompt == request_text:
+                if allow_repeat and prompt == request_text:
                     assert 1.10 < len(pcm) / len(tone) < 1.22
                 else:
-                    assert pcm == tone
+                    assert .86 < len(pcm) / len(tone) < .96
             ws.close()
             assert finished.wait(3)
     airline[0].bestaetigen.assert_not_awaited()

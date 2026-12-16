@@ -14,6 +14,7 @@ from starlette.websockets import WebSocketDisconnect, WebSocketState
 
 INPUT_RATE = 16_000
 OUTPUT_RATE = 24_000
+NATURAL_TEMPO = 1.10
 PACKET_OUT = OUTPUT_RATE // 50 * 2  # 20 ms of PCM16
 PACKET = 640  # 20 ms, signed 16-bit mono
 log = logging.getLogger(__name__)
@@ -55,26 +56,36 @@ _SLOW_REQUEST = re.compile(
 
 
 class ReplyPacing:
-    """Extend natural breaks in one requested repeat, without changing pitch or words."""
+    """Time-stretch one reply, leaving sample rate and pitch intact."""
 
-    def __init__(self):
+    def __init__(self, tempo=1.0):
+        self._default_tempo = tempo
         self.reset()
 
     def reset(self):
         self.remaining = self.quiet = 0
         self.heard_speech = False
-        self._tempo = None
+        self._rate = self._default_tempo
+        self._tempo = self._filter = None
         self._leading = bytearray()
 
     def request(self, text):
         self.reset()
         words = " ".join(re.findall(r"\w+", text.casefold()))
         if _SLOW_REQUEST.fullmatch(words):
+            self._rate = 0.86
             self.remaining = 5
 
+    def avoid_underrun(self):
+        # If the provider streams at real time, speeding it up can create
+        # gaps. Stop compressing for the rest of this reply without a splice.
+        if self._rate > 1 and self._filter is not None:
+            self._filter.process_command("tempo", "1.0")
+            self._rate = 1.0
+
     def render(self, pcm):
-        """Keep ordinary replies byte-identical. Slow even uninterrupted speech on a repeat."""
-        if self._tempo is None and not self.remaining:
+        """Bypass the filter entirely for native-speed playback."""
+        if self._tempo is None and self._rate == 1:
             yield from self.packets(pcm)
             return
         if self._tempo is None:
@@ -89,9 +100,9 @@ class ReplyPacing:
             graph.threads = 1
             source = graph.add_abuffer(sample_rate=OUTPUT_RATE, format="s16", layout="mono",
                                        time_base=Fraction(1, OUTPUT_RATE))
-            tempo = graph.add("atempo", "0.86")
-            source.link_to(tempo)
-            tempo.link_to(graph.add("abuffersink"))
+            self._filter = graph.add("atempo", str(self._rate))
+            source.link_to(self._filter)
+            self._filter.link_to(graph.add("abuffersink"))
             graph.configure()
             self._tempo = graph
         for part in self.packets(pcm):
@@ -139,7 +150,7 @@ class ReplyPacing:
 class Speaker(io.AudioOutput):
     """Pace playout. At most a short jitter buffer should reach the browser."""
 
-    def __init__(self, emit):
+    def __init__(self, emit, *, tempo=NATURAL_TEMPO):
         super().__init__(label="browser", sample_rate=OUTPUT_RATE,
                          capabilities=io.AudioOutputCapabilities(pause=False))
         self.emit_packet = emit
@@ -147,7 +158,8 @@ class Speaker(io.AudioOutput):
         self._duration = 0.0
         self._timer = None
         self._generation = 0
-        self.pacing = ReplyPacing()
+        self._tempo = tempo
+        self.pacing = ReplyPacing(tempo)
         self._playing = None
 
     async def capture_frame(self, frame):
@@ -161,7 +173,9 @@ class Speaker(io.AudioOutput):
         if self._playing is None:
             await super().capture_frame(frame)
             # Later transcripts affect the next segment, never the active filter.
-            self._playing, self.pacing = self.pacing, ReplyPacing()
+            self._playing, self.pacing = self.pacing, ReplyPacing(self._tempo)
+        if self._duration >= .12 and self._until - monotonic() + frame.duration < .045:
+            self._playing.avoid_underrun()
         for part in self._playing.render(frame.data.tobytes()):
             ahead = self._until - monotonic() - 0.10
             if ahead > 0:
@@ -300,7 +314,8 @@ async def bridge(socket, factory, *, allow_writes=False, limit=270, text_only=Fa
 
     def user(event):
         if event.is_final and event.transcript:
-            speaker.pacing.request(event.transcript)
+            if getattr(agent, "slow_repeats", False):
+                speaker.pacing.request(event.transcript)
             emit({"type": "transcript", "role": "user", "text": event.transcript})
 
     def provider_error(event):
