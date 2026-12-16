@@ -21,6 +21,7 @@ class TestNames(IsolatedAsyncioTestCase):
         self.fail_search = ""
         self.queries = []
         self.busy_at = None
+        self.retry_after = "12"
         self.api = Partner("test-only", allow_writes=True, transport=httpx.MockTransport(self.airline))
         self.addAsyncCleanup(self.api.aclose)
 
@@ -30,7 +31,7 @@ class TestNames(IsolatedAsyncioTestCase):
         if path == "passagiere":
             self.queries.append((request.url.params["nachname"], request.url.params["vorname"]))
             if len(self.queries) == self.busy_at:
-                return httpx.Response(429, headers={"Retry-After": "12"})
+                return httpx.Response(429, headers={"Retry-After": self.retry_after})
             if request.url.params["nachname"] == self.fail_search:
                 return httpx.Response(503)
             rows = [
@@ -77,6 +78,21 @@ class TestNames(IsolatedAsyncioTestCase):
         await self.assert_private(await self.api.verifiziere(1971), "wohnort_noetig")
         result = await self.api.verifiziere(1971, "Köln", "SPR 11")
         assert result["passagier"]["ziel"] == "HAM"
+
+    async def test_retry_after_date_holds_for_full_interval_without_automatic_requests(self):
+        self.busy_at = 2
+        self.retry_after = "Thu, 01 Jan 1970 00:01:40 GMT"
+        with patch("spreeair.partner.time", return_value=80), patch(
+            "spreeair.partner.monotonic", return_value=400
+        ) as clock:
+            result = await self.api.suche("Müller", "Jörg")
+            assert "20 Sekunden" in result["hinweis"]
+            clock.return_value += 19.9
+            await self.assert_private(await self.api.suche("Müller", "Jörg"), "suche_pausiert")
+            clock.return_value = 420
+            assert len(self.queries) == 2
+            await self.search()
+            assert self.queries.count(("Müller", "Jörg")) == 1
 
     async def test_rate_limited_verification_keeps_its_candidates_private(self):
         await self.search()

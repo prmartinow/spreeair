@@ -11,7 +11,7 @@ from functools import wraps
 from math import ceil
 import re
 import secrets
-from time import monotonic
+from time import monotonic, time
 from unicodedata import normalize
 from zoneinfo import ZoneInfo
 
@@ -213,9 +213,21 @@ class Partner:
         await self._client.aclose()
 
     def _backoff(self, response: httpx.Response) -> str:
-        value = response.headers.get("Retry-After", "")
-        seconds = max(1, int(value)) if value.isascii() and value.isdigit() and len(value) < 6 else 5
-        self._retry_after = max(self._retry_after, monotonic() + seconds)
+        value = response.headers.get("Retry-After", "").strip()
+        seconds = 5
+        if value.isascii() and value.isdigit():
+            # Bound malformed headers far beyond the lifetime of a call.
+            seconds = max(1, int(value.lstrip("0")[:9] or "0"))
+        elif value:
+            try:
+                retry = parsedate_to_datetime(value)
+                if retry.tzinfo:
+                    seconds = max(1, ceil(retry.timestamp() - time()))
+            except (TypeError, ValueError, OverflowError, OSError):
+                pass
+        now = monotonic()
+        self._retry_after = max(self._retry_after, now + seconds)
+        seconds = ceil(self._retry_after - now)
         return f"SpreeAir ist ausgelastet. Mindestens {seconds} Sekunden warten. Nicht automatisch wiederholen."
 
     async def _fetch(self, path: str, **params) -> tuple[dict, httpx.Headers]:
