@@ -366,11 +366,70 @@ async function englishWithoutStorage(browser) {
   console.log("English default without storage passed: greeting route, draft and session kept");
 }
 
+// The status panel mirrors hotline progress. Only a verified outcome earns a check mark.
+async function bookingStatus(browser, width) {
+  const page = await browser.newPage({viewport: {width, height: 820}});
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  page.on("pageerror", e => errors.push(e.message));
+  const calls = [];
+  await page.routeWebSocket("**", ws => { calls.push(ws); });
+  await page.goto("http://127.0.0.1:" + server.address().port + "/demo/live");
+  assert(await page.isHidden("#booking"));
+  await page.check("#consent");
+  await page.click("#chat");
+  for (let n = 0; n < 120 && !calls.length; n++) await page.waitForTimeout(25);
+  const send = msg => calls[0].send(JSON.stringify(msg));
+  const tool = (name, status, text, outcome) => send({type: "tool", name, status, text, outcome});
+  const row = id => page.textContent("#" + id);
+  const settled = async (id, text) => {
+    await page.waitForFunction(([i, t]) => document.getElementById(i).textContent === t, [id, text]);
+  };
+  send({type: "ready", allowWrites: true});
+  await page.waitForSelector("#booking:not([hidden])");
+  assert.deepEqual(await page.$$eval("#booking dd", nodes => nodes.map(n => n.textContent)), ["–", "–", "–", "–"]);
+  tool("suche", "started", "Namenssuche");
+  await settled("bookIdentity", "Checking");
+  tool("suche", "success", "Geburtsjahr benötigt");
+  await settled("bookIdentity", "Detail needed");
+  tool("verifiziere", "success", "Wohnort zur Prüfung benötigt");
+  await page.waitForTimeout(50);
+  assert.equal(await row("bookIdentity"), "Detail needed");
+  tool("verifiziere", "success", "Identitätsprüfung abgeschlossen");
+  await settled("bookIdentity", "✓ Verified");
+  tool("fluege", "success", "Freie Ersatzflüge abgeschlossen");
+  await settled("bookFlights", "Checked");
+  tool("vorbereiten", "success", "Zustimmung ausstehend");
+  await settled("bookOffer", "Waiting for your yes");
+  assert.equal(await row("bookResult"), "–");
+  tool("bestaetigen", "processing", "In Bearbeitung · Bestätigung steht noch aus");
+  await settled("bookResult", "Processing");
+  assert.equal(await page.locator("#booking [data-tone=verified]").count(), 1);
+  tool("bestaetigen", "unconfirmed", "Noch unbestätigt · Prüfung durch Mitarbeiter möglich");
+  await settled("bookResult", "Still unconfirmed");
+  tool("bestaetigen", "success", "Änderung von SpreeAir bestätigt", "bahn-gutschein");
+  await settled("bookResult", "✓ Train voucher issued");
+  await page.selectOption("#language", "de");
+  assert.equal(await row("bookResult"), "✓ Bahn-Gutschein ausgestellt");
+  assert.equal(await row("bookIdentity"), "✓ Verifiziert");
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  if (process.env.LIVE_SCREENSHOTS) await page.screenshot({path: `.browser/booking-${width}.png`, fullPage: true});
+  await page.click("#hangup");
+  await page.check("#consent");
+  await page.click("#chat");
+  for (let n = 0; n < 120 && calls.length < 2; n++) await page.waitForTimeout(25);
+  assert.deepEqual(await page.$$eval("#booking dd", nodes => nodes.map(n => n.textContent)), ["–", "–", "–", "–"]);
+  await page.close();
+  assert.deepEqual(errors, []);
+  console.log("Booking status passed at", width, "px");
+}
+
 (async () => {
   const browser = await chromium.launch();
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   try {
     await englishWithoutStorage(browser);
+    for (const width of [1280, 360]) await bookingStatus(browser, width);
     for (const viewport of [{width:1280, height:840}, {width:420, height:800},
                             {width:360, height:780}, {width:320, height:700}]) {
       console.log("Checking both languages at", viewport.width, "px");

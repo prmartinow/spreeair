@@ -75,6 +75,19 @@ const english = new Map([
   ["Bahn-Gutschein ausgestellt", "Train voucher issued"],
   ["Rückruf angefordert", "Callback requested"],
   ["Lounge-Zugang bestätigt", "Lounge access confirmed"],
+  ["Wird geprüft", "Checking"],
+  ["Angabe benötigt", "Detail needed"],
+  ["Verifiziert", "Verified"],
+  ["Pausiert", "Paused"],
+  ["Nicht bestätigt", "Not confirmed"],
+  ["Geprüft", "Checked"],
+  ["Nicht verfügbar", "Unavailable"],
+  ["Wartet auf dein Ja", "Waiting for your yes"],
+  ["Abgelehnt", "Declined"],
+  ["In Bearbeitung", "Processing"],
+  ["Noch unbestätigt", "Still unconfirmed"],
+  ["Ungeklärt", "Uncertain"],
+  ["Keine Änderung", "No change"],
 ]);
 for (const [label, translation] of [
   ["Namenssuche", "Name search"], ["Identitätsprüfung", "Identity check"],
@@ -194,8 +207,51 @@ function toolEntry(pending, message) {
   return entry;
 }
 
+// Live booking status. It reads only the labels and states the hotline already sends,
+// so no passenger detail reaches the page. A check mark needs a verified outcome.
+function setBooking(id, text, tone = "") {
+  const node = $(id);
+  node.dataset.tone = tone;
+  copy(node, text, (tone === "verified" ? "✓ " : "") + (english.get(text.replace("✓ ", "")) ?? text));
+}
+
+function resetBooking() {
+  for (const id of ["bookIdentity", "bookFlights", "bookOffer", "bookResult"]) setBooking(id, "–");
+  $("booking").hidden = false;
+}
+
+function updateBooking({name, status, text, outcome}) {
+  const busy = status === "started";
+  if (name === "suche" || name === "verifiziere") {
+    if (busy) setBooking("bookIdentity", "Wird geprüft", "pending");
+    else if (status === "paused") setBooking("bookIdentity", "Pausiert", "pending");
+    else if (status === "error") setBooking("bookIdentity", "Nicht bestätigt", "failed");
+    else if (name === "verifiziere" && status === "success" && text === "Identitätsprüfung abgeschlossen") {
+      setBooking("bookIdentity", "✓ Verifiziert", "verified");
+    } else setBooking("bookIdentity", "Angabe benötigt", "pending");
+  } else if (name === "fluege") {
+    if (busy) setBooking("bookFlights", "Wird geprüft", "pending");
+    else if (status === "success") setBooking("bookFlights", "Geprüft");
+    else setBooking("bookFlights", "Nicht verfügbar", "failed");
+  } else if (name === "vorbereiten" && !busy) {
+    if (text === "Zustimmung ausstehend") setBooking("bookOffer", "Wartet auf dein Ja", "pending");
+    else if (status === "error") setBooking("bookOffer", "Nicht verfügbar", "failed");
+  } else if (name === "bestaetigen" && !busy) {
+    if (status === "success" && outcomes.has(outcome)) {
+      setBooking("bookOffer", "–");
+      setBooking("bookResult", "✓ " + outcomes.get(outcome), "verified");
+    } else if (text === "Vorschlag verworfen") {
+      setBooking("bookOffer", "Abgelehnt");
+      setBooking("bookResult", "Keine Änderung");
+    } else if (status === "processing") setBooking("bookResult", "In Bearbeitung", "pending");
+    else if (status === "unconfirmed") setBooking("bookResult", "Noch unbestätigt", "pending");
+    else if (status === "error") setBooking("bookResult", "Ungeklärt", "failed");
+  }
+}
+
 function append(call, message) {
   if (!message.text?.trim()) return;
+  if (message.type === "tool") updateBooking(message);
   const follow = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 60;
   let entry;
   if (message.type === "tool") {
@@ -384,6 +440,7 @@ async function start(event) {
   transcript.replaceChildren();
   transcript.hidden = true;
   $("empty").hidden = false;
+  resetBooking();
   refresh(call);
   draw();
   if (call.chat) {
