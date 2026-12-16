@@ -140,6 +140,13 @@ async function exercise(browser) {
   assert.deepEqual(await page.locator(".verified").allTextContents(), [
     "✓ Hotelgutschein ausgestellt", "✓ Flug umgebucht", "✓ Bahn-Gutschein ausgestellt", "✓ Rückruf angefordert",
   ]);
+  confirm("started", "lounge");
+  await page.waitForSelector(".tool.pending");
+  assert.equal(await page.locator(".verified").count(), 4);
+  confirm("success", "lounge");
+  await page.locator(".verified").nth(4).waitFor();
+  assert.equal(await page.locator(".verified").last().textContent(), "✓ Lounge-Zugang bestätigt");
+  assert.equal(await page.locator(".tool").count(), 8);
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   calls[1].ws.send(Buffer.alloc(4800));
   send({type:"end"});

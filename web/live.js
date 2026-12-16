@@ -77,6 +77,7 @@ const outcomes = new Map([
   ["hotel", "Hotelgutschein ausgestellt"],
   ["bahn-gutschein", "Bahn-Gutschein ausgestellt"],
   ["rueckruf", "Rückruf angefordert"],
+  ["lounge", "Lounge-Zugang bestätigt"],
 ]);
 
 function toolEntry(pending, message) {
