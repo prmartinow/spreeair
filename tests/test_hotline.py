@@ -74,7 +74,7 @@ class TestHotline(IsolatedAsyncioTestCase):
 
     async def test_partner_arguments_and_private_progress(self):
         cases = [
-            ("suche", ("Müller", "Klara")), ("verifiziere", (1971, "Leipzig")),
+            ("suche", ("Müller", "Klara")), ("verifiziere", (1971, "Leipzig", "SPR 21")),
             ("passagier", ()), ("regeln", ()), ("lage", ()), ("flug", ("F-23",)), ("fluege", ()),
         ]
         for name, args in cases:
@@ -85,8 +85,18 @@ class TestHotline(IsolatedAsyncioTestCase):
             method.assert_awaited_once_with(*args)
         events = [call.args[0] for call in self.progress.await_args_list]
         assert [e["status"] for e in events] == ["started", "success"] * len(cases)
-        for private in ("Müller", "Klara", "1971", "Leipzig", "F-23", "Gespräch"):
+        for private in ("Müller", "Klara", "1971", "Leipzig", "SPR 21", "F-23", "Gespräch"):
             assert private not in str(events)
+
+    async def test_unresolved_names_request_a_detail_without_disclosing_matches(self):
+        for status, label in [
+            ("wohnort_noetig", "Wohnort"), ("ursprungsflug_noetig", "Flugnummer"),
+        ]:
+            self.partner.verifiziere.return_value = {"status": status}
+            await self.agent.verifiziere(1971)
+            event = self.progress.await_args.args[0]
+            assert label in event["message"]
+            assert "1971" not in str(event) and "outcome" not in event
 
     async def offer(self, action="umbuchung", flight="F-23"):
         self.question = "Soll ich Sie auf SPR 23 umbuchen?"
