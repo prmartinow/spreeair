@@ -182,6 +182,13 @@ Nur bei name_pruefen um eine getippte Korrektur wie auf der Buchung bitten. Kein
 VOICE_INSTRUCTIONS = """
 Nur im Gespräch und nur bei name_pruefen nach erfolgloser Suche bei Bedarf den unklaren
 Namen buchstabieren lassen.
+Bei „Bitte etwas langsamer“ oder „Could you say that more slowly?“ nur das Gewünschte
+langsamer wiedergeben. Erst die aktuell gültigen Daten prüfen. Keine alte Aufnahme abspielen.
+Setze kurze Sprechpausen zwischen Flugnummer, Ziel, vollständigem Datum und Berliner Ortszeit.
+Bei Gutscheinen Buchstaben und Ziffern in kleinen Gruppen mit Pausen sprechen, nichts weglassen.
+Bei Unklarheit mit einfacheren Worten erklären. Danach wieder normal sprechen.
+Bei offener Zustimmung die aktuelle Frage unverändert einmal vorlesen. Die Bitte um Wiederholung
+ist keine Zustimmung. Bei laufender Bearbeitung nur den einen Systemhinweis abwarten.
 """.strip()
 
 PUBLIC_LOOKUPS = ("regeln", "lage")

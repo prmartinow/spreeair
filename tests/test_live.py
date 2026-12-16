@@ -306,3 +306,54 @@ def test_transport_already_closed(client):
             ws.receive_json()
     with http.websocket_connect(SOCKET, headers=headers) as ws:
         assert ws.receive_json()["type"] == "ready"
+
+
+@pytest.mark.parametrize("request_text", [
+    "Could you say that more slowly?", "Bitte etwas langsamer.",
+    "Please repeat that slower", "Könnten Sie das bitte langsamer sagen?",
+])
+def test_slow_repeat_only_extends_current_natural_breaks(request_text):
+    pytest.importorskip("livekit.agents")
+    from spreeair.stream import ReplyPacing
+
+    sound, quiet = b"\x00\x40" * 480, bytes(960)
+    pacing = ReplyPacing()
+    normal = quiet * 6 + sound + quiet * 4 + sound + quiet * 6
+    assert b"".join(pacing.packets(normal)) == normal
+    pacing.request(request_text)
+    assert b"".join(pacing.packets(normal)) == quiet * 6 + sound + quiet * 11 + sound + quiet * 6
+    pacing.request("Yes, please")
+    assert b"".join(pacing.packets(normal)) == normal
+    for unrelated in ("Please don't speak slower", "Der Zug ist langsamer", "Is it slower?"):
+        pacing.request(unrelated)
+        assert b"".join(pacing.packets(normal)) == normal
+    pacing.request(request_text)
+    many = (sound + quiet * 4) * 10
+    assert len(b"".join(pacing.packets(many))) == len(many) + 35 * 960
+
+
+def test_slow_repeat_can_be_interrupted_without_replaying_old_audio():
+    pytest.importorskip("livekit.agents")
+    from livekit import rtc
+    from spreeair.stream import Speaker
+
+    async def run():
+        packets = []
+        speaker = Speaker(packets.append)
+        tone = b"\x00\x40" * 480
+        pcm = tone + bytes(960 * 5) + tone
+        frame = rtc.AudioFrame(pcm, 24000, 1, len(pcm) // 2)
+        speaker.pacing.request("Bitte etwas langsamer.")
+        task = asyncio.create_task(speaker.capture_frame(frame))
+        await asyncio.sleep(.035)
+        speaker.clear_buffer()
+        await task
+        assert packets[-1] == {"type": "clear"} and packets.count(tone) == 1
+        packets.clear()
+        await speaker.capture_frame(frame)
+        speaker.flush()
+        result = await asyncio.wait_for(speaker.wait_for_playout(), 1)
+        assert b"".join(packets) == pcm
+        assert result.playback_position == pytest.approx(.14)
+
+    asyncio.run(run())

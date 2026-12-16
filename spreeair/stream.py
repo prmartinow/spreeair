@@ -2,6 +2,7 @@
 import asyncio
 import json
 import logging
+import re
 from contextlib import suppress
 from time import monotonic, time
 
@@ -41,6 +42,49 @@ class Microphone(io.AudioInput):
                 await self.frames.put(data)
 
 
+_SLOW_REQUEST = re.compile(
+    r"(?:(?:(?:could|can|would) you )?(?:please )?"
+    r"(?:(?:say|repeat|speak|read) (?:it |that |this )?)?(?:a bit )?(?:more slowly|slower)(?: please)?"
+    r"|(?:(?:können|könnten) sie )?(?:das |noch ?mal |etwas |ein bisschen |bitte ){0,5}"
+    r"langsamer(?: bitte| sprechen| wiederholen| sagen){0,2})"
+)
+
+
+class ReplyPacing:
+    """Extend natural breaks in one requested repeat, without changing pitch or words."""
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.remaining = self.quiet = 0
+        self.heard_speech = False
+
+    def request(self, text):
+        self.reset()
+        words = " ".join(re.findall(r"\w+", text.casefold()))
+        if _SLOW_REQUEST.fullmatch(words):
+            self.remaining = 5
+
+    def packets(self, pcm):
+        size = OUTPUT_RATE // 50 * 2
+        for offset in range(0, len(pcm), size):
+            part = pcm[offset:offset + size]
+            if self.remaining:
+                # After 80 ms below roughly -45 dB, pad the gap once on speech
+                # resumption. Never delay the first word or lengthen trailing silence.
+                if all(abs(s) < 180 for s in memoryview(part).cast("h")):
+                    self.quiet += len(part)
+                else:
+                    if self.heard_speech and self.quiet >= 4 * size:
+                        self.remaining -= 1
+                        for _ in range(7):
+                            yield bytes(size)
+                    self.heard_speech = True
+                    self.quiet = 0
+            yield part
+
+
 class Speaker(io.AudioOutput):
     """Pace playout. At most a short jitter buffer should reach the browser."""
 
@@ -52,6 +96,7 @@ class Speaker(io.AudioOutput):
         self._duration = 0.0
         self._timer = None
         self._generation = 0
+        self.pacing = ReplyPacing()
 
     async def capture_frame(self, frame):
         if frame.sample_rate != OUTPUT_RATE or frame.num_channels != 1:
@@ -59,9 +104,7 @@ class Speaker(io.AudioOutput):
         gen = self._generation
         if self._timer:
             await self.wait_for_playout()
-        pcm = frame.data.tobytes()
-        chunk = OUTPUT_RATE // 50 * 2
-        for offset in range(0, len(pcm), chunk):
+        for part in self.pacing.packets(frame.data.tobytes()):
             ahead = self._until - monotonic() - 0.10
             if ahead > 0:
                 await asyncio.sleep(ahead)
@@ -71,13 +114,14 @@ class Speaker(io.AudioOutput):
                 await super().capture_frame(frame)
                 self._start = monotonic()
                 self.on_playback_started(created_at=time())
-            part = pcm[offset:offset + chunk]
             seconds = len(part) / (OUTPUT_RATE * 2)
             self._until = max(monotonic(), self._until) + seconds
             self._duration += seconds
             self.emit_packet(part)
 
     def flush(self):
+        if self._duration:
+            self.pacing.reset()
         super().flush()
         if self._duration and self._timer is None:
             self._timer = asyncio.get_running_loop().call_later(
@@ -98,6 +142,7 @@ class Speaker(io.AudioOutput):
 
     def clear_buffer(self):
         self._generation += 1
+        self.pacing.reset()
         super().flush()
         self._finish(True)
         self.emit_packet({"type": "clear"})
@@ -178,6 +223,7 @@ async def bridge(socket, factory, *, allow_writes=False, limit=270, text_only=Fa
 
     def user(event):
         if event.is_final and event.transcript:
+            speaker.pacing.request(event.transcript)
             emit({"type": "transcript", "role": "user", "text": event.transcript})
 
     def provider_error(event):
