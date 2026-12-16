@@ -581,34 +581,217 @@ class TestPartner(IsolatedAsyncioTestCase):
         assert (await self.api.bestaetigen(new, True))["status"] == "erfolg"
         assert len(self.posts) == 1
 
-    async def test_pending_acceptance_never_becomes_a_receipt_from_readback_alone(self):
-        for changed in (True, False):
-            self.person.update(status="GESTRANDET", aktuellerFlug=None)
-            self.api = self.make_api(allow_writes=True)
-            self.post_code = 202
-            self.update_passenger = changed
-            self.responses["umbuchung"] = {"status": "PENDING", "vorgangId": "V-9"}
+    def pending_airline(self, read, *, action="umbuchung", status=202, ack=None, headers=None, shared=None):
+        self.now, self.polls, self.notices = 0, [], []
+        self.enterContext(patch("spreeair.partner.monotonic", lambda: self.now))
+        self.person.update(status="GESTRANDET", aktuellerFlug=None)
+        self.update_passenger = False
+        submitted = False
+
+        def handle(request):
+            nonlocal submitted
+            if request.method == "POST":
+                assert not submitted and request.url.path.endswith("/" + action)
+                submitted = True
+                self.airline(request)
+                response = {"status": "PENDING", "vorgangId": "V-9", **(ack or {})}
+                return httpx.Response(status, json=response, headers=headers)
+            if not submitted:
+                return self.airline(request)
+            assert request.method == "GET" and request.url.raw_path == b"/api/v1/passagiere/P-1"
+            self.polls.append(self.now)
+            result = read(self.now)
+            if isinstance(result, httpx.Response):
+                return result
+            return httpx.Response(200, json={**self.person, **result})
+
+        async def wait(seconds):
+            assert seconds > 0
+            self.now += seconds
+            await asyncio.sleep(0)
+
+        async def notify():
+            self.notices.append((self.now, len(self.polls)))
+
+        self.api = self.make_api(handler=handle, coordinator=shared, allow_writes=True)
+        self.api._wait = wait
+        self.api.on_processing = notify
+
+    async def test_delayed_or_immediate_matching_flight_confirms_once(self):
+        for status in (200, 201, 202):
+            for delay in (0, 11):
+                with self.subTest(status=status, delay=delay):
+                    self.pending_airline(lambda t: {} if t < delay else {
+                        "status": "UMGEBUCHT", "aktuellerFlug": "F-23" if delay else "SPR 23",
+                        "vorgangId": "V-9", "vorgangStatus": "OK",
+                    }, status=status)
+                    await self.verify()
+                    token = await self.offer()
+                    result = await self.api.bestaetigen(token, True)
+                    assert self.notices == [(0, 0)]
+                    assert self.polls == ([0, 3, 6, 9, 12] if delay else [0])
+                    assert result["status"] == "erfolg" and result["beleg"]["flugNr"] == "SPR 23"
+                    assert "V-9" not in str(result) and "P-1" not in str(result)
+                    assert (await self.api.bestaetigen(token, True))["status"] == "fehler"
+                    assert self.api._bookings.hold["P-1"] == set()
+                    assert self.api._bookings.done["P-1"] == {"umbuchung"}
+        assert len(self.posts) == 6
+
+    async def test_pending_timeout_or_call_deadline_keeps_hold_across_reconnect(self):
+        for deadline in (40, 7):
+            shared = BookingCoordinator()
+            self.pending_airline(lambda t: {}, shared=shared)
+            self.api.deadline = deadline
             await self.verify()
             result = await self.api.bestaetigen(await self.offer(), True)
+            assert self.now == min(deadline, 25)
+            assert self.polls == list(range(0, self.now, 3)) and self.notices == [(0, 0)]
             assert result["status"] == "unklar" and result["in_bearbeitung"]
-            assert "beleg" not in result and "V-9" not in str(result)
-            assert ("SPR 23" in result["hinweis"]) == changed
-            assert (await self.api.vorbereiten("umbuchung", "F-23"))["status"] == "fehler"
-            assert (await self.api.passagier())["offen"] == ["umbuchung"]
+            assert "Rückruf" in result["hinweis"] and "beleg" not in result
+            self.api.disconnect()
+            other = self.make_api(allow_writes=True, coordinator=shared)
+            await self.verify(other)
+            assert (await other.passagier())["offen"] == ["umbuchung"]
+            for action in ("umbuchung", "bahn-gutschein"):
+                assert (await other.vorbereiten(action, "F-23"))["status"] == "fehler"
         assert len(self.posts) == 2
 
+    async def test_retry_after_limits_only_passenger_polls(self):
+        def read(t):
+            if t == 4:
+                return httpx.Response(429, headers={"Retry-After": "8"})
+            if t == 12:
+                raise httpx.ReadTimeout("Temporary read failure")
+            return {"status": "UMGEBUCHT", "aktuellerFlug": "SPR 23"}
+
+        self.pending_airline(read, headers={"Retry-After": "4"})
+        await self.verify()
+        assert (await self.api.bestaetigen(await self.offer(), True))["status"] == "erfolg"
+        assert self.polls == [4, 12, 15] and len(self.posts) == 1
+        self.pending_airline(lambda _: httpx.Response(429, headers={"Retry-After": "100"}))
+        await self.verify()
+        assert (await self.api.bestaetigen(await self.offer(), True))["in_bearbeitung"]
+        assert self.polls == [0] and self.now == 25 and len(self.posts) == 2
+
+    async def test_pending_rejects_unrelated_or_unproven_record(self):
+        for mismatch in ({"id": "P-2"}, {"wohnort": "Berlin"}, {"vorgangId": "other"},
+                         {"aktuellerFlug": "SPR 99"}, {"status": "BAHN"}, {"vorgangStatus": "ERROR"},
+                         {"vorgangStatus": "PENDING"}, {"success": False}, {"error": "failed"}):
+            with self.subTest(mismatch=mismatch):
+                self.pending_airline(lambda _: {
+                    "status": "UMGEBUCHT", "aktuellerFlug": "SPR 23", **mismatch,
+                })
+                await self.verify()
+                result = await self.api.bestaetigen(await self.offer(), True)
+                assert result["status"] == "unklar" and "beleg" not in result
+                assert self.api._bookings.hold["P-1"] == {"umbuchung"}
+
+    async def test_pending_rail_needs_final_state_destination_and_genuine_code(self):
+        for fields, ack, success in (
+            ({"status": "BAHN", "gutscheinId": "B-21"}, {"ziel": "München"}, True),
+            ({"status": "BAHN"}, {"gutscheinId": "B-21"}, True),
+            ({"status": "BAHN"}, {}, False),
+            ({"status": "BAHN", "gutscheinId": "V-9"}, {}, False),
+            ({"status": "BAHN", "gutscheinId": "B-21", "ziel": "FRA"}, {}, False),
+            ({"status": "BAHN", "gutscheinId": "B-21"}, {"gutscheinId": "B-32"}, False),
+            ({"status": "GESTRANDET", "gutscheinId": "B-21"}, {}, False),
+        ):
+            with self.subTest(fields=fields, ack=ack):
+                self.pending_airline(lambda t: fields if t >= 3 else {}, action="bahn-gutschein", ack=ack)
+                await self.verify()
+                result = await self.api.bestaetigen(await self.offer("bahn-gutschein"), True)
+                if success:
+                    assert result["status"] == "erfolg" and result["beleg"] == {"gutscheinId": "B-21"}
+                    assert self.polls == [0, 3]
+                else:
+                    assert result["status"] == "unklar" and "beleg" not in result
+                assert self.notices == [(0, 0)] and "V-9" not in str(result)
+        assert len(self.posts) == 7
+
+    async def test_pending_callback_cannot_be_proved_by_an_itinerary_change(self):
+        self.pending_airline(lambda _: {"status": "UMGEBUCHT"}, action="rueckruf")
+        await self.verify()
+        token = await self.offer("rueckruf", grund="Hilfe", zusammenfassung="Gast braucht weitere Hilfe.")
+        result = await self.api.bestaetigen(token, True)
+        assert result["status"] == "unklar" and "beleg" not in result
+        assert not self.polls and len(self.posts) == 1
+        assert self.api._bookings.hold["P-1"] == {"rueckruf"}
+
+    async def test_hangup_during_pending_stops_checks_and_blocks_concurrent_confirmation(self):
+        shared = BookingCoordinator()
+        self.pending_airline(lambda _: {}, shared=shared)
+        other = self.make_api(allow_writes=True, coordinator=shared)
+        await self.verify()
+        await self.verify(other)
+        token = await self.offer()
+        token2 = (await other.vorbereiten("umbuchung", "F-23"))["vorschlag_id"]
+        waiting = asyncio.Event()
+        real_wait = Partner._wait
+
+        async def wait(seconds):
+            waiting.set()
+            await real_wait(self.api, seconds)
+
+        self.api._wait = wait
+        async with asyncio.timeout(1):
+            first = asyncio.create_task(self.api.bestaetigen(token, True))
+            await waiting.wait()
+            second = asyncio.create_task(other.bestaetigen(token2, True))
+            await asyncio.sleep(0)
+            assert not second.done()
+            self.api.disconnect()
+            assert (await first)["status"] == "unklar"
+            assert (await second)["status"] == "fehler"
+        assert self.polls == [0] and len(self.posts) == 1
+
+    async def test_disconnect_cancels_an_inflight_read_and_preserves_hold(self):
+        started = asyncio.Event()
+        cancelled = asyncio.Event()
+
+        async def handler(request):
+            if self.posts:
+                assert request.method == "GET" and request.url.path.endswith("/passagiere/P-1")
+                started.set()
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    cancelled.set()
+            return self.airline(request)
+
+        self.post_code = 202
+        self.responses["umbuchung"] = {"status": "PENDING", "vorgangId": "V-9"}
+        self.api = self.make_api(handler=handler, allow_writes=True)
+        await self.verify()
+        token = await self.offer()
+        async with asyncio.timeout(1):
+            task = asyncio.create_task(self.api.bestaetigen(token, True))
+            await started.wait()
+            self.api.disconnect()
+            assert (await task)["status"] == "unklar"
+        assert cancelled.is_set() and len(self.posts) == 1
+        assert self.api._bookings.hold["P-1"] == {"umbuchung"}
+
+    async def test_missing_operation_id_cannot_turn_a_matching_record_into_proof(self):
+        self.post_code = 202
+        self.responses["umbuchung"] = {"status": "PENDING"}
+        await self.verify()
+        result = await self.api.bestaetigen(await self.offer(), True)
+        assert result["status"] == "unklar" and "in_bearbeitung" not in result
+        assert "beleg" not in result and len(self.posts) == 1
+
     async def test_conflicting_pending_reply_cannot_acknowledge_this_submission(self):
-        for mismatch in ({"passagierId": "P-2"}, {"neuerFlug": "SPR 99"}, {"fehler": "rejected"}):
-            self.person.update(status="GESTRANDET", aktuellerFlug=None)
-            self.api = self.make_api(allow_writes=True)
-            self.post_code = 202
-            self.responses["umbuchung"] = {"status": "PENDING", **mismatch}
-            await self.verify()
-            result = await self.api.bestaetigen(await self.offer(), True)
-            assert result["status"] == "unklar" and "in_bearbeitung" not in result
-            assert "beleg" not in result and "SPR 23" not in result["hinweis"]
-            assert (await self.api.vorbereiten("umbuchung", "F-23"))["status"] == "fehler"
-        assert len(self.posts) == 3
+        for mismatch in ({"passagierId": "P-2"}, {"neuerFlug": "SPR 99"}, {"fehler": "rejected"},
+                         {"flugId": "F-99"}, {"ziel": "FRA"}, {"vorgangId": "  "}, {"vorgangId": None},
+                         {"ok": False}, {"success": False}, {"erfolg": False}, {"error": "no"},
+                         {"vorgangStatus": "ERROR"}):
+            with self.subTest(mismatch=mismatch):
+                self.pending_airline(lambda _: {
+                    "status": "UMGEBUCHT", "aktuellerFlug": "SPR 23",
+                }, ack=mismatch)
+                await self.verify()
+                result = await self.api.bestaetigen(await self.offer(), True)
+                assert result["status"] == "unklar" and "in_bearbeitung" not in result
+                assert "beleg" not in result and not self.notices
 
     async def test_voucher_accepts_city_or_code_only_for_the_confirmed_destination(self):
         for reported, valid in (("Frankfurt", True), ("FRA", True), ("Frankfurt ", True),

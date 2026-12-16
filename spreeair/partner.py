@@ -2,7 +2,7 @@
 
 import asyncio
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -208,8 +208,22 @@ class Partner:
         self._person: dict | None = None
         self._pending: tuple[str, _Proposal] | None = None
         self._bookings = coordinator or BookingCoordinator()
+        self.on_processing: Callable[[], Awaitable[None]] | None = None
+        self.deadline = float("inf")
+        self._disconnected = False
+        self._poll_window: asyncio.Timeout | None = None
+
+    def disconnect(self) -> None:
+        self._disconnected = True
+        # Interrupt an in-flight read as well as a sleep, without cancelling the POST.
+        if self._poll_window and not self._poll_window.expired():
+            self._poll_window.reschedule(asyncio.get_running_loop().time())
+
+    def _active(self) -> bool:
+        return not self._disconnected and monotonic() < self.deadline
 
     async def aclose(self) -> None:
+        self.disconnect()
         await self._client.aclose()
 
     def _backoff(self, response: httpx.Response) -> str:
@@ -235,8 +249,10 @@ class Partner:
         if remaining > 0:
             raise _Busy(f"SpreeAir ist ausgelastet. Noch {remaining} Sekunden warten. Nicht erneut senden.")
         response = await self._client.get(path, params=params)
-        if response.status_code == 429:
+        if response.status_code == 429 or (response.status_code == 503 and "Retry-After" in response.headers):
             raise _Busy(self._backoff(response))
+        if "Retry-After" in response.headers and response.status_code == 200:
+            self._backoff(response)
         if response.status_code == 404:
             raise _Stop("Kein passender Eintrag. Bitte Angaben prüfen und neu suchen.")
         data = _json(response)
@@ -666,6 +682,8 @@ class Partner:
             return _reply("Vorschlag verworfen. Nichts geändert.", "abgebrochen")
         # Recheck inside the lock. A competing call may have taken the last seat.
         async with self._bookings.change(proposal):
+            if not self._active():
+                raise _Stop("Gespräch beendet. Nichts absenden.")
             return await self._commit(proposal, still_confirmed)
 
     async def _commit(self, proposal: _Proposal, still_confirmed: Callable[[], bool] | None) -> dict:
@@ -685,6 +703,8 @@ class Partner:
                 confirmed = False
             if not confirmed:
                 raise _Stop("Zustimmung nicht mehr sicher. Neu vorbereiten und erneut Zustimmung einholen.")
+        if not self._active():
+            raise _Stop("Gespräch beendet. Nichts absenden.")
         return await self._submit(proposal)
 
     async def _submit(self, proposal: _Proposal) -> dict:
@@ -709,40 +729,35 @@ class Partner:
                     "Andere Option oder Rückruf anbieten, neu bestätigen lassen. Nicht wiederholen.",
                     "fehler", aktion=action, http_status=response.status_code,
                 )
-            if response.status_code == 202:
+            if response.status_code in (200, 201, 202):
                 ack = _json(response)
-                pending = (
-                    ack.get("status") == "PENDING" and ack.get("passagierId", pid) == pid
-                    and not (ack.get("fehler") or ack.get("error"))
-                    and (not proposal.flight or "neuerFlug" not in ack
-                         or ack["neuerFlug"] == proposal.flight["flugNr"])
-                )
-            elif response.status_code == 200 or (not proposal.flight and response.status_code == 201):
-                data = _json(response)
+                if self._matches(proposal, ack):
+                    if ack.get("status") == "PENDING" and self._reference(ack.get("vorgangId")):
+                        pending = True
+                        data = ack
+                        if "Retry-After" in response.headers:
+                            self._backoff(response)
+                    elif response.status_code == 200 or (not proposal.flight and response.status_code == 201):
+                        data = ack
         except httpx.HTTPError:
             pass
 
-        # Reconcile a possible write even on timeout. A read alone cannot prove this POST succeeded.
-        try:
-            current = await self._current()
-        except (httpx.HTTPError, _Stop, KeyError, ValueError, TypeError):
-            current = {}
         if pending:
-            # The Desk may finalize the operation later. Do not equate PENDING
-            # or a changed passenger record with an OK reply to this request.
-            seen = ""
-            if (proposal.flight and current.get("status") == "UMGEBUCHT"
-                    and current.get("aktuellerFlug") in (
-                        proposal.flight["flugNr"], proposal.flight["id"],
-                    )):
-                seen = f" Im Reiseplan steht bereits Flug {proposal.flight['flugNr']}."
-            return _reply(
-                "SpreeAir hat die Anfrage zur Bearbeitung angenommen." + seen +
-                " Die endgültige Bestätigung fehlt. Nicht als gebucht melden oder erneut senden. "
-                "Klärung durch Mitarbeiter anbieten.",
-                "unklar", aktion=action, in_bearbeitung=True,
-            )
-        receipt = self._receipt(proposal, data, current)
+            receipt = await self._resolve_pending(proposal, data)
+            if not receipt:
+                return _reply(
+                    "SpreeAir hat die Anfrage angenommen. Die Bestätigung steht noch aus. "
+                    "Klärung durch Mitarbeiter per Rückruf anbieten. Nicht erneut bestätigen "
+                    "lassen oder erneut senden.",
+                    "unklar", aktion=action, in_bearbeitung=True,
+                )
+        else:
+            # A lost or invalid acknowledgement cannot be proved by a changed itinerary alone.
+            try:
+                current = await self._current() if self._active() else {}
+            except (httpx.HTTPError, _Stop, KeyError, ValueError, TypeError):
+                current = {}
+            receipt = self._receipt(proposal, data, current)
         if not receipt:
             return _reply(
                 "Ergebnis ungeklärt. Keinen Erfolg zusagen und nicht erneut absenden. "
@@ -754,26 +769,118 @@ class Partner:
         return _reply("Vorgang bestätigt. Nur die Belegdaten nennen.", "erfolg", aktion=action, beleg=receipt)
 
     @staticmethod
+    def _reference(value) -> bool:
+        return isinstance(value, str) and bool(value.strip())
+
+    @staticmethod
+    def _matches(proposal: _Proposal, data: dict) -> bool:
+        """A missing optional echo is allowed. A contradictory one invalidates the response."""
+        if (data.get("fehler") or data.get("error")
+                or any(data.get(key) is False for key in ("erfolg", "ok", "success"))
+                or data.get("vorgangStatus") not in (None, "OK", "PENDING")
+                or data.get("aktion", proposal.action) != proposal.action):
+            return False
+        for key in ("passagierId", "flugId"):
+            if key in data and data[key] != proposal.body.get(key):
+                return False
+        if "neuerFlug" in data and (
+            not proposal.flight or data["neuerFlug"] != proposal.flight["flugNr"]
+        ):
+            return False
+        code = proposal.destination
+        return "ziel" not in data or (
+            isinstance(data["ziel"], str) and data["ziel"].strip().casefold() in
+            {code.casefold(), DESTINATIONS.get(code, code).casefold()}
+        )
+
+    async def _wait(self, seconds: float) -> None:
+        await asyncio.sleep(seconds)
+
+    async def _resolve_pending(self, proposal: _Proposal, ack: dict) -> dict:
+        # Keep the shared hold and passenger lock until proof or the end of this window.
+        stop = min(self.deadline, monotonic() + 25)
+        if not self._active():
+            return {}
+        try:
+            async with asyncio.timeout(max(0, stop - monotonic())) as window:
+                self._poll_window = window
+                if self.on_processing is not None:
+                    try:
+                        async with asyncio.timeout(2):
+                            await self.on_processing()
+                    except Exception:
+                        # Failure to play the notice must not change the transaction.
+                        pass
+                if proposal.action in TRAVEL:
+                    return await self._poll_passenger(proposal, ack, stop)
+                # No passenger field proves a callback or other ancillary service.
+        except (TimeoutError, _Stop, KeyError, ValueError, TypeError):
+            pass
+        finally:
+            self._poll_window = None
+        return {}
+
+    async def _poll_passenger(self, proposal: _Proposal, ack: dict, stop: float) -> dict:
+        person = self._person
+        if not person or person["id"] != proposal.body["passagierId"]:
+            return {}
+        next_read = monotonic()
+        while self._active() and self._person is person:
+            now = monotonic()
+            if now >= stop:
+                break
+            due = min(stop, max(next_read, self._retry_after))
+            if due > now:
+                await self._wait(due - now)
+                continue
+            try:
+                current = await self._current()
+            except (_Busy, httpx.HTTPError):
+                next_read = monotonic() + 3
+                continue
+            if not self._active() or self._person is not person or monotonic() >= stop:
+                break
+            if (not self._matches(proposal, current)
+                    or current.get("vorgangId", ack["vorgangId"]) != ack["vorgangId"]):
+                break
+            next_read = monotonic() + 3
+            if current.get("vorgangStatus") == "PENDING" or current["status"] in ("GESTRANDET", "PENDING"):
+                continue
+            if proposal.flight:
+                return self._flight_receipt(proposal.flight, current)
+            if current["status"] != "BAHN":
+                break
+            code = current.get("gutscheinId", ack.get("gutscheinId"))
+            if self._reference(code):
+                if ack.get("gutscheinId", code) != code or code in (ack["vorgangId"], person["id"]):
+                    break
+                return {"gutscheinId": code}
+        return {}
+
+    @staticmethod
+    def _flight_receipt(flight: dict, current: dict) -> dict:
+        if (current.get("status") != "UMGEBUCHT"
+                or current.get("aktuellerFlug") not in (flight["flugNr"], flight["id"])):
+            return {}
+        fields = ("flugNr", "ziel", "zielName", "datum", "abflug", "stat", "verspaetungMin")
+        return Partner._display({k: flight[k] for k in fields if k in flight})
+
+    @staticmethod
     def _receipt(proposal: _Proposal, data: dict, current: dict) -> dict:
         pid = proposal.body["passagierId"]
         action = proposal.action
-        if data.get("passagierId", pid) != pid:
-            return {}
-        if (
-            data.get("fehler") or data.get("error") or data.get("erfolg") is False
-            or data.get("ok") is False or data.get("success") is False
-            or data.get("status", "OK") not in ("OK", "ERSTELLT", "GEBUCHT", "ANGELEGT")
-        ):
+        if data.get("status", "OK") not in ("OK", "ERSTELLT", "GEBUCHT", "ANGELEGT"):
             return {}
         if proposal.flight:
-            flight = proposal.flight
             if (data.get("passagierId") != pid or data.get("status") != "OK"
-                    or data.get("neuerFlug") != flight["flugNr"]
-                    or current.get("aktuellerFlug") not in (flight["flugNr"], flight["id"])
-                    or current.get("status") != "UMGEBUCHT"):
+                    or data.get("neuerFlug") != proposal.flight["flugNr"]
+                    or current.get("vorgangStatus") == "PENDING"
+                    or not Partner._matches(proposal, current)
+                    or ("vorgangId" in data and current.get("vorgangId", data["vorgangId"]) != data["vorgangId"])):
                 return {}
-            fields = ("flugNr", "ziel", "zielName", "datum", "abflug", "stat", "verspaetungMin")
-            result = Partner._display({k: flight[k] for k in fields if k in flight})
+            result = Partner._flight_receipt(proposal.flight, current)
+            if not result:
+                return {}
             if data.get("vorgangId"):
                 result["vorgangId"] = data["vorgangId"]
             return result
@@ -787,15 +894,6 @@ class Partner:
             keys = ("gutscheinId", "hotel")
         elif action == "bahn-gutschein":
             keys = ("gutscheinId",)
-            # Partner replies may use either the city name or its IATA code.
-            # Bind both to the destination checked immediately before dispatch.
-            if "ziel" in data:
-                code = proposal.destination
-                reported = data["ziel"]
-                if not isinstance(reported, str) or reported.strip().casefold() not in {
-                    code.casefold(), DESTINATIONS.get(code, code).casefold(),
-                }:
-                    return {}
         else:
             keys = ("rueckrufId",)
         if all(isinstance(data.get(key), str) and data[key].strip() for key in keys):
