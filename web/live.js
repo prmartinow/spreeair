@@ -56,6 +56,7 @@ const english = new Map([
   ["Das Zeitlimit des Gesprächs ist erreicht.", "This conversation reached its time limit."],
   ["Die Verbindung ist fehlgeschlagen. Bitte versuche es erneut.", "Couldn’t connect. Please try again."],
   ["Ergebnis ungeklärt", "Outcome uncertain"],
+  ["Noch unbestätigt · Prüfung durch Mitarbeiter möglich", "Still unconfirmed · Human review available"],
   ["In Bearbeitung · Bestätigung steht noch aus", "Processing · Awaiting final confirmation"],
   ["Nur Auskunft möglich", "Information only"],
   ["Namenssuche derzeit nicht verfügbar", "Name search temporarily unavailable"],
@@ -177,7 +178,8 @@ function toolEntry(pending, message) {
     entry.classList.add("pending");
     copy(entry, text + " …", translation + " …");
   } else {
-    pending.delete(name);
+    if (status === "processing") pending.set(name, entry);
+    else pending.delete(name);
     if (status === "error") {
       entry.classList.add("failed");
       copy(entry, text + " · Fehler", translation + " · Error");
@@ -309,7 +311,7 @@ function receive(call, data) {
       if (Object.hasOwn(labels, msg.state)) call.state = msg.state;
       break;
     case "transcript":
-      if (call.chat && msg.role === "assistant") {
+      if (call.chat && msg.role === "assistant" && !msg.interim) {
         call.replyTo = msg.id || "";
         call.waiting = false;
         refresh(call);
