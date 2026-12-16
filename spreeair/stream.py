@@ -1,5 +1,6 @@
-"""LiveKit Agents audio endpoints for the browser's duplex PCM WebSocket."""
+"""LiveKit Agents endpoints for browser voice and text conversations."""
 import asyncio
+import json
 import logging
 from contextlib import suppress
 from time import monotonic, time
@@ -102,9 +103,33 @@ class Speaker(io.AudioOutput):
         self.emit_packet({"type": "clear"})
 
 
-async def bridge(socket, factory, *, allow_writes=False, limit=270):
+async def read_chat(socket, agent, emit):
+    """Treat typed messages as user input only. Reject binary audio and tool directives."""
+    budget, last = 4, monotonic()
+    while True:
+        event = await socket.receive()
+        if event["type"] == "websocket.disconnect":
+            return
+        raw = event.get("text")
+        now = monotonic()
+        budget = min(4, budget + now - last) - 1
+        last = now
+        if not raw or len(raw) > 5000 or budget < 0:
+            raise ValueError("Invalid chat frame")
+        msg = json.loads(raw)
+        if not isinstance(msg, dict) or set(msg) != {"text", "replyTo"}:
+            raise ValueError("Invalid chat input")
+        text, reply = msg["text"], msg["replyTo"]
+        if (not isinstance(text, str) or not text.strip() or len(text) > 1000
+                or not isinstance(reply, str) or len(reply) > 256):
+            raise ValueError("Invalid chat message")
+        emit({"type": "transcript", "role": "user", "text": text.strip()})
+        await agent.send_text(text.strip(), reply)
+
+
+async def bridge(socket, factory, *, allow_writes=False, limit=270, text_only=False):
     """One bounded, private session per connection. Never log messages or raw errors."""
-    mic = Microphone()
+    mic = None if text_only else Microphone()
     packets = asyncio.Queue(maxsize=100)
     stopped = asyncio.Event()
     error = None
@@ -131,7 +156,7 @@ async def bridge(socket, factory, *, allow_writes=False, limit=270):
             msg["outcome"] = event["outcome"]
         emit(msg)
 
-    speaker = Speaker(emit)
+    speaker = None if text_only else Speaker(emit)
 
     async def write():
         while True:
@@ -145,7 +170,8 @@ async def bridge(socket, factory, *, allow_writes=False, limit=270):
     def conversation(event):
         item = event.item
         if getattr(item, "role", "") == "assistant" and item.text_content:
-            emit({"type": "transcript", "role": "assistant", "text": item.text_content})
+            emit({"type": "transcript", "role": "assistant", "text": item.text_content,
+                  "id": item.id})
 
     def user(event):
         if event.is_final and event.transcript:
@@ -156,17 +182,28 @@ async def bridge(socket, factory, *, allow_writes=False, limit=270):
             fail("Der Sprachdienst ist gerade nicht verfügbar. Bitte versuche es erneut.")
 
     try:
-        session, agent = factory(allow_writes=allow_writes, on_tool=tool)
-        session.input.audio = mic
-        session.output.audio = speaker
+        if text_only:
+            session, agent = factory(allow_writes=allow_writes, on_tool=tool, text_only=True)
+        else:
+            session, agent = factory(allow_writes=allow_writes, on_tool=tool)
+            session.input.audio = mic
+            session.output.audio = speaker
+            session.on("user_input_transcribed", user)
         session.on("conversation_item_added", conversation)
-        session.on("user_input_transcribed", user)
         session.on("agent_state_changed", lambda e: emit({"type": "state", "state": e.new_state}))
         session.on("close", lambda _: stopped.set())
         session.on("error", provider_error)
         async with asyncio.timeout(limit):
             # The browser can close while the provider is connecting.
-            reader = asyncio.create_task(mic.read(socket))
+            ready = asyncio.Event()
+
+            async def read():
+                if mic is not None:
+                    return await mic.read(socket)
+                await ready.wait()
+                await read_chat(socket, agent, emit)
+
+            reader = asyncio.create_task(read())
             closed = asyncio.create_task(stopped.wait())
             startup = asyncio.create_task(session.start(agent=agent, record=False))
             tasks.update([reader, closed, startup])
@@ -178,6 +215,7 @@ async def bridge(socket, factory, *, allow_writes=False, limit=270):
                 if not stopped.is_set() and reader not in done:
                     await socket.send_json({"type": "ready", "sampleRate": OUTPUT_RATE,
                                             "allowWrites": allow_writes})
+                    ready.set()
                     writer = asyncio.create_task(write())
                     tasks.add(writer)
                     done, _ = await asyncio.wait([reader, writer, closed],
@@ -185,7 +223,7 @@ async def bridge(socket, factory, *, allow_writes=False, limit=270):
             for task in done:
                 task.result()
     except TimeoutError:
-        fail("Das Zeitlimit dieses Anrufs ist erreicht.")
+        fail("Das Zeitlimit des Gesprächs ist erreicht.")
     except WebSocketDisconnect:
         pass
     except Exception as exc:
@@ -203,7 +241,8 @@ async def bridge(socket, factory, *, allow_writes=False, limit=270):
             with suppress(Exception):
                 async with asyncio.timeout(1):
                     await socket.send_json({"type": "error", "message": error} if error else {"type": "end"})
-        speaker.clear_buffer()
+        if speaker is not None:
+            speaker.clear_buffer()
         for resource in (session, agent):
             if resource is not None:
                 try:

@@ -1,4 +1,4 @@
-"""Private competition hotline. Deploy separately from the offline rehearsal."""
+"""Authenticated voice and text access to the competition airline."""
 
 import logging
 import os
@@ -70,7 +70,7 @@ def make_app(run, factory, *, writable=False):
 
     @app.middleware("http")
     async def headers(request: Request, call_next):
-        if request.url.path == "/live" and request.method in ("GET", "HEAD"):
+        if request.url.path in {"/", "/live"} and request.method in ("GET", "HEAD"):
             return RedirectResponse(gate.public_path, 307)
         result = await call_next(request)
         result.headers["Cache-Control"] = "no-store"
@@ -95,7 +95,8 @@ def make_app(run, factory, *, writable=False):
         return FileResponse(WEB / asset)
 
     @app.websocket("/live/api/live")
-    async def voice(socket: WebSocket):
+    @app.websocket("/live/api/chat")
+    async def connect(socket: WebSocket):
         nonlocal active
         # Starlette's HTTP middleware does not run on a WebSocket handshake.
         expiry = gate.session_expiry(socket.headers)
@@ -130,7 +131,11 @@ def make_app(run, factory, *, writable=False):
         starts.append((now, login))
         active += 1
         try:
-            await run(socket, factory, allow_writes=writable, limit=min(270, expiry - now))
+            limit = min(270, expiry - now)
+            if socket.url.path == "/live/api/chat":
+                await run(socket, factory, allow_writes=writable, limit=limit, text_only=True)
+            else:
+                await run(socket, factory, allow_writes=writable, limit=limit)
         finally:
             active -= 1
         if (socket.client_state == WebSocketState.CONNECTED

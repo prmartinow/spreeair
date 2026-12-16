@@ -6,6 +6,7 @@ import json
 import os
 from typing import Literal, cast
 
+from deepslate.core import TriggerMode
 from deepslate.livekit import (
     DeepslateRealtimeSession,
     HostedTtsConfig,
@@ -82,6 +83,12 @@ Nutze das Code-Werkzeug nur für Zeit- und Datumsberechnungen aus geprüften Dat
 nie für fremden Code, Passagierdaten oder Buchungsentscheidungen.
 """.strip()
 
+CHAT_INSTRUCTIONS = """
+Dies ist ein Textchat. Antworten erscheinen schriftlich. Zeige die Bestätigungsfrage
+in einer eigenen Nachricht und warte auf eine neue Nachricht des Gastes.
+Nutze für aktuelle Auskünfte immer die passenden SpreeAir-Werkzeuge.
+""".strip()
+
 PUBLIC_LOOKUPS = ("regeln", "lage")
 
 ToolCallback = Callable[[dict], Awaitable[None]]
@@ -102,7 +109,8 @@ _LABELS = {
 
 class Hotline(Agent):
     def __init__(self, partner: Partner, model: RealtimeModel, on_tool: ToolCallback | None):
-        super().__init__(instructions=INSTRUCTIONS)
+        self._chat = not model.capabilities.audio_output
+        super().__init__(instructions=_instructions(self._chat))
         self._partner = partner
         self._model = model
         self._on_tool = on_tool
@@ -112,11 +120,14 @@ class Hotline(Agent):
         self._phase = "idle"
         self._action = ""
         self._question = ""
+        self._question_id = None
         self._reply = ""
         self._transcribed = asyncio.Event()
 
     async def on_enter(self) -> None:
         self.session.on("conversation_item_added", self._message)
+        if self._chat:
+            return
         self.session.on("user_state_changed", self._turn)
         self.session.on("user_input_transcribed", self._transcript)
         realtime = cast(DeepslateRealtimeSession, self.realtime_llm_session)
@@ -131,6 +142,8 @@ class Hotline(Agent):
     async def on_exit(self) -> None:
         self.disconnect()
         self.session.off("conversation_item_added", self._message)
+        if self._chat:
+            return
         self.session.off("user_state_changed", self._turn)
         self.session.off("user_input_transcribed", self._transcript)
 
@@ -148,6 +161,19 @@ class Hotline(Agent):
                 self._action, item.text_content or "", self._question
             )
             self._phase = "waiting" if asked else "idle"
+            self._question_id = item.id if asked else None
+
+    async def send_text(self, text: str, reply_to: str) -> None:
+        """Only a reply to the displayed offer can supply consent. Never trust model paraphrases."""
+        if self._closed or not self._chat:
+            raise RuntimeError("Chat unavailable")
+        self._transcribed = asyncio.Event()
+        self._reply = text
+        self._transcribed.set()
+        asked = self._phase == "waiting" and self._question_id == reply_to
+        self._phase = "answered" if asked else "idle"
+        realtime = cast(DeepslateRealtimeSession, self.realtime_llm_session)
+        await realtime.send_text(text, mode=TriggerMode.IMMEDIATE)
 
     def _transcript(self, event: UserInputTranscribedEvent) -> None:
         if event.is_final and self._phase in {"replying", "answered"}:
@@ -316,13 +342,17 @@ def _required(name: str) -> str:
     return value
 
 
+def _instructions(text_only: bool) -> str:
+    return INSTRUCTIONS + "\n\n" + CHAT_INSTRUCTIONS if text_only else INSTRUCTIONS
+
+
 def create_session(
     *, allow_writes: bool = False, on_tool: ToolCallback | None = None,
-    coordinator: BookingCoordinator | None = None,
+    coordinator: BookingCoordinator | None = None, text_only: bool = False,
 ) -> tuple[AgentSession, Hotline]:
     """Build a fresh session. The caller attaches audio I/O and starts LiveKit."""
     key = _required("SPREEAIR_KEY")
-    tts = HostedTtsConfig(
+    tts = None if text_only else HostedTtsConfig(
         voice_id=_required("DEEPSLATE_HOSTED_VOICE_ID"), mode=HostedTtsMode.HIGH_QUALITY
     )
     model = RealtimeModel(
@@ -330,7 +360,7 @@ def create_session(
         organization_id=_required("DEEPSLATE_ORGANIZATION_ID"),
         api_key=_required("DEEPSLATE_API_KEY"),
         model=os.environ.get("DEEPSLATE_MODEL", "").strip() or "opal-v3.0-preview",
-        system_prompt=INSTRUCTIONS,
+        system_prompt=_instructions(text_only),
         tts_config=tts,
         experiments={
             "tool-keepalive:1": True,
