@@ -276,3 +276,46 @@ class TestWildcard(IsolatedAsyncioTestCase):
         assert (await self.api.bestaetigen(token, True))["status"] == "unklar"
         assert (await self.api.vorbereiten("lounge"))["status"] == "fehler"
         assert len(self.posts) == 1
+
+    async def test_1935_delayed_by_30_minutes_expires_at_2005(self):
+        await self.open_call("MUC", v3=True)
+        self.flights["F-1"].update(abflug="19:35", stat="DLY", verspaetungMin=30)
+        result = await self.api.fluege()
+        assert result["fluege"][0]["voraussichtlich"] == "16.12.2026 20:05"
+        offer = await self.api.vorbereiten("umbuchung", "F-1")
+        assert "20:05" in offer["frage"] and "München" in offer["frage"]
+        assert "DLY" not in offer["frage"] and "F-1" not in offer["frage"]
+        self.clock = "Wed, 16 Dec 2026 19:05:00 GMT"
+        assert (await self.api.bestaetigen(offer["vorschlag_id"], True))["status"] == "fehler"
+        assert [f["id"] for f in (await self.api.fluege())["fluege"]] == ["F-2"]
+        assert not self.posts
+
+    async def test_destination_policy_checks_real_inventory_before_suggesting_hotel(self):
+        for destination in ("LIS", "CPH", "AMS"):
+            await self.open_call(destination)
+            assert "freien Flug" in (await self.api.fluege())["hinweis"]
+            self.flights["F-1"]["freiePlaetze"] = 0
+            self.flights["F-2"]["stat"] = "CNL"
+            hint = (await self.api.fluege())["hinweis"]
+            assert "Hotelanspruch" in hint and "Rückruf" in hint and "Bahn" not in hint
+            self.rules = V3
+            hint = (await self.api.fluege())["hinweis"]
+            assert "Keine Hotels" in hint and "Hotelanspruch" not in hint and "Rückruf" in hint
+        await self.open_call("FRA", v3=True)
+        self.messages.append(FRA_ALERT)
+        assert "Zuerst Bahn-Gutschein" in (await self.api.fluege())["hinweis"]
+
+    async def test_lost_seat_then_new_flight_has_one_receipt_and_only_one_post(self):
+        await self.open_call("MUC", v3=True)
+        old = await self.offer("F-1")
+        self.reserved["F-1"] = 1
+        lost = await self.api.bestaetigen(old, True)
+        assert "Platz" in lost["hinweis"] and "erneut" in lost["hinweis"]
+        assert not self.posts
+        alternate, = (await self.api.fluege())["fluege"]
+        new = await self.offer(alternate["id"])
+        assert (await self.api.bestaetigen(old, True))["status"] == "fehler"
+        assert not self.posts
+        result = await self.api.bestaetigen(new, True)
+        assert result["status"] == "erfolg" and result["beleg"]["flugNr"] == "SPR 2"
+        assert self.posts == [("umbuchung", {"passagierId": "P-1", "flugId": "F-2"})]

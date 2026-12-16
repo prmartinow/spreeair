@@ -53,6 +53,19 @@ class Conditions:
                 row["freiePlaetze"] = max(0, row["freiePlaetze"] - reserved)
         return row
 
+    def fallback(self, destination: str, *, today_available: bool, any_available: bool) -> str:
+        if destination == "FRA" and not today_available:
+            return ("Zuerst Bahn-Gutschein nach Frankfurt anbieten. " +
+                    ("Auf Wunsch den nächsten Flug prüfen." if any_available else
+                     "Bei Bedarf Rückruf anbieten."))
+        if destination in {"LIS", "CPH", "AMS"}:
+            if today_available:
+                return "Zuerst den nächsten freien Flug anbieten."
+            flight = "Nächsten freien Flug anbieten. " if any_available else ""
+            hotel = "" if self.hotels_closed else "Hotelanspruch prüfen. "
+            return flight + hotel + "Bei Bedarf separat Rückruf anbieten."
+        return ""
+
     def guidance(self, person: dict, today: date) -> str:
         notes = []
         if self.route_closed(person["ziel"], today.isoformat()):

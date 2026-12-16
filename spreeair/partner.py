@@ -23,6 +23,7 @@ BERLIN = ZoneInfo("Europe/Berlin")
 BASE_URL = "https://spreeair-production.up.railway.app/api/v1/"
 DESTINATIONS = {
     "CGN": "Köln/Bonn", "DUS": "Düsseldorf", "FRA": "Frankfurt",
+    "AMS": "Amsterdam", "CPH": "Kopenhagen", "LIS": "Lissabon",
     "HAM": "Hamburg", "MUC": "München", "STR": "Stuttgart",
 }
 DOMESTIC = frozenset(
@@ -51,8 +52,8 @@ def _tool(method):
             except _Stop as exc:
                 return _reply(str(exc), "fehler")
             except httpx.HTTPError:
-                return _reply("SpreeAir ist gerade nicht erreichbar. Erneut abfragen.", "fehler")
-            except (KeyError, ValueError, TypeError):
+                return _reply("SpreeAir ist gerade nicht erreichbar. Keine Zusage. Rückruf anbieten.", "fehler")
+            except (KeyError, ValueError, TypeError, OverflowError):
                 return _reply("Unvollständige Angaben. Bitte erneut prüfen.", "fehler")
 
     return run
@@ -119,6 +120,7 @@ class BookingCoordinator:
     def __init__(self):
         self.done: dict[str, set[str]] = {}
         self.hold: dict[str, set[str]] = {}
+        self.rejected: set[tuple[str, str, str]] = set()
         self._passengers = defaultdict(asyncio.Lock)
         self._flights = defaultdict(asyncio.Lock)
 
@@ -182,7 +184,7 @@ class Partner:
             raise _Stop("Kein passender Eintrag. Bitte Angaben prüfen und neu suchen.")
         data = _json(response)
         if response.status_code != 200 or not data or data.get("fehler") or data.get("error"):
-            raise _Stop("Abfrage bei SpreeAir fehlgeschlagen. Keine Bestätigung möglich.")
+            raise _Stop("Die Abfrage ist fehlgeschlagen. Keine Zusage. Rückruf anbieten.")
         return data, response.headers
 
     async def _get(self, path: str, **params) -> dict:
@@ -197,7 +199,7 @@ class Partner:
 
     async def _current(self) -> dict:
         if not self._person:
-            raise _Stop("Zuerst Namen suchen und die Identität mit dem Geburtsjahr prüfen.")
+            raise _Stop("Zuerst Vor- und Nachnamen suchen und das Geburtsjahr prüfen.")
         current = await self._detail(self._person["id"])
         for key in ("nachname", "vorname", "wohnort", "geburtsjahr", "ziel", "ursprungsflug"):
             if current.get(key) != self._person.get(key):
@@ -323,17 +325,21 @@ class Partner:
     async def lage(self) -> dict:
         return _reply("Aktuelle Meldungen.", meldungen=(await self._notices())[-6:])
 
-    def _clock(self, headers: httpx.Headers) -> datetime | None:
-        # Bulletin timestamps describe past events. Only the flight response
-        # itself can supply a timezone-aware reference for a departure cutoff.
+    def _clock(self, headers: httpx.Headers) -> datetime:
+        # In production the service clock is a floor, even if a proxy omits,
+        # caches or replays Date. A pinned simulation day starts at midnight.
+        now = (datetime.combine(self._today, datetime.min.time(), BERLIN)
+               if self._today else datetime.now(BERLIN))
         try:
             stamp = parsedate_to_datetime(headers.get("date", ""))
         except (ValueError, OverflowError):
-            return None
+            return now
         if not stamp.tzinfo or headers.get("age", "0") != "0":
-            return None
+            return now
         local = stamp.astimezone(BERLIN)
-        return None if self._today and local.date() != self._today else local
+        if self._today and local.date() != self._today:
+            return now
+        return max(now, local)
 
     def _day(self, clock: datetime | None) -> date:
         return self._today or (clock or datetime.now(BERLIN)).date()
@@ -349,9 +355,10 @@ class Partner:
         for key in ("zielName", "verspaetungMin", "prioPlaetze"):
             if key in row:
                 flight[key] = row[key]
+        flight.setdefault("zielName", DESTINATIONS.get(flight["ziel"], flight["ziel"]))
         return flight
 
-    async def _flight_detail(self, fid: str, dest: str) -> tuple[dict, datetime | None]:
+    async def _flight_detail(self, fid: str, dest: str) -> tuple[dict, datetime]:
         row, headers = await self._fetch("fluege/" + _identifier(fid))
         flight = self._flight(row)
         if flight["id"] != fid or flight["ziel"] != dest:
@@ -363,23 +370,28 @@ class Partner:
         scheduled = datetime.fromisoformat(f"{flight['datum']}T{flight['abflug']}")
         return scheduled if scheduled.tzinfo else scheduled.replace(tzinfo=BERLIN)
 
-    def _available(self, flight: dict, clock: datetime | None) -> bool:
-        day = date.fromisoformat(flight["datum"])
-        today = self._day(clock)
-        if day not in (today, today + timedelta(days=1)):
-            return False
-        if flight["stat"] == "CNL" or flight["freiePlaetze"] <= 0:
-            return False
-        if clock is None or self._scheduled(flight) > clock:
-            return True
-        if flight["stat"] != "DLY":
-            return False
-        minutes = flight.get("verspaetungMin")
+    @classmethod
+    def _departure(cls, flight: dict) -> datetime:
+        minutes = flight.get("verspaetungMin") if flight["stat"] == "DLY" else 0
         if type(minutes) is not int or minutes < 0:
             raise _Stop("Verspätung ungeklärt. Flugdetails erneut prüfen.")
-        return self._scheduled(flight) + timedelta(minutes=minutes) > clock
+        return (cls._scheduled(flight) + timedelta(minutes=minutes)).astimezone(BERLIN)
 
-    async def _schedule(self, person: dict, conditions: Conditions) -> tuple[list[dict], datetime | None]:
+    def _available(self, flight: dict, clock: datetime) -> bool:
+        if flight["stat"] == "CNL" or flight["freiePlaetze"] <= 0:
+            return False
+        departure = self._departure(flight)
+        return (departure > clock and
+                departure.date() in (self._day(clock), self._day(clock) + timedelta(days=1)))
+
+    @classmethod
+    def _display(cls, flight: dict) -> dict:
+        if flight["stat"] == "CNL":
+            return flight
+        departure = cls._departure(flight)
+        return {**flight, "voraussichtlich": departure.strftime("%d.%m.%Y %H:%M")}
+
+    async def _schedule(self, person: dict, conditions: Conditions) -> tuple[list[dict], datetime]:
         dest = person["ziel"]
         data, headers = await self._fetch("fluege", ziel=dest)
         clock = self._clock(headers)
@@ -408,12 +420,9 @@ class Partner:
                 self._flight_detail(fid, dest) for fid in checks[offset:offset + 3]
             ))
             for flight, timestamp in details:
-                if timestamp and (clock is None or timestamp > clock):
+                if timestamp > clock:
                     clock = timestamp
                 flights.append(conditions.for_passenger(flight, person))
-        flights.sort(key=lambda f: self._scheduled(f) + timedelta(
-            minutes=(f.get("verspaetungMin") or 0) if f["stat"] == "DLY" else 0
-        ))
         return flights, clock
 
     @_tool
@@ -421,13 +430,20 @@ class Partner:
         person = await self._current()
         conditions = await self._conditions()
         schedule, clock = await self._schedule(person, conditions)
-        options = [f for f in schedule if self._available(f, clock)]
+        options = sorted((
+            f for f in schedule if self._available(f, clock)
+            and (person["id"], "umbuchung", f["id"]) not in self._bookings.rejected
+        ), key=self._departure)
         today = self._day(clock)
+        fallback = conditions.fallback(
+            person["ziel"], today_available=any(self._departure(f).date() == today for f in options),
+            any_available=bool(options),
+        )
         hint = ("Für diesen Gast buchbare Plätze, Vorrang bereits berücksichtigt. Noch nichts reserviert."
                 if options else "Derzeit kein freier Ersatzflug heute oder morgen.")
         return _reply(
-            (hint + " " + conditions.guidance(person, today)).strip(),
-            ziel=person["ziel"], fluege=options, heute=today.isoformat(),
+            " ".join(filter(None, (hint, conditions.guidance(person, today), fallback))),
+            ziel=person["ziel"], fluege=[self._display(f) for f in options], heute=today.isoformat(),
             regelversion=conditions.rules["version"],
         )
 
@@ -439,7 +455,9 @@ class Partner:
         flight = conditions.for_passenger(raw, person)
         return _reply(
             ("Flugstatus für diesen Gast. " + conditions.guidance(person, self._day(clock))).strip(),
-            flug=flight, verfuegbar=self._available(flight, clock),
+            flug=self._display(flight),
+            verfuegbar=(self._available(flight, clock) and
+                        (person["id"], "umbuchung", flight["id"]) not in self._bookings.rejected),
         )
 
     def _guard(self, person: dict, action: str) -> None:
@@ -462,16 +480,26 @@ class Partner:
             raise _Stop("Unbekannte Leistung. Bitte aktuelle Regeln abfragen.")
         person = await self._current()
         self._guard(person, action)
+        if (person["id"], action, fid if action == "umbuchung" else "") in self._bookings.rejected:
+            raise _Stop("Diese Anfrage wurde abgelehnt. Nicht wiederholen. "
+                        "Andere Option oder Klärung durch Mitarbeiter anbieten.")
         conditions = await self._conditions()
         rules = conditions.rules
         body = {"passagierId": person["id"]}
         dest = person["ziel"]
         flight = None
+        alternatives = ()
         if action == "umbuchung":
             raw, clock = await self._flight_detail(fid, dest)
             flight = conditions.for_passenger(raw, person)
             if not self._available(flight, clock) or person.get("aktuellerFlug") in (flight["flugNr"], fid):
-                raise _Stop("Flug nicht mehr verfügbar. Alternativen neu suchen und bestätigen lassen.")
+                if flight["stat"] == "CNL":
+                    reason = "Der Flug wurde annulliert."
+                elif flight["freiePlaetze"] <= 0:
+                    reason = "Der Platz ist nicht mehr verfügbar."
+                else:
+                    reason = "Dieser Flug ist nicht mehr buchbar."
+                raise _Stop(reason + " Alternativen neu suchen und erneut bestätigen lassen.")
             # A different seat count alone does not change the offer if a seat remains.
             flight.pop("freiePlaetze")
             flight.pop("prioPlaetze", None)
@@ -480,10 +508,10 @@ class Partner:
             if flight["stat"] == "DLY":
                 minutes = flight.get("verspaetungMin")
                 delay = f" mit {minutes} Minuten Verspätung" if minutes else " (verspätet)"
-            day = date.fromisoformat(flight["datum"]).strftime("%d.%m.%Y")
+            departure = self._departure(flight)
             question = (
-                f"Soll ich Sie kostenlos auf {flight['flugNr']} nach {flight.get('zielName', dest)} "
-                f"am {day} um {flight['abflug']} Uhr{delay} umbuchen?"
+                f"Soll ich Sie kostenlos auf Flug {flight['flugNr']} nach {flight['zielName']} "
+                f"am {departure:%d.%m.%Y} um {departure:%H:%M} Uhr{delay} umbuchen?"
             )
         elif action == "hotel":
             if conditions.hotels_closed:
@@ -493,10 +521,12 @@ class Partner:
             schedule, clock = await self._schedule(person, conditions)
             today = self._day(clock)
             for option in schedule:
-                if option["datum"] != today.isoformat() or option["stat"] == "CNL":
+                if option["stat"] == "CNL":
                     continue
                 booked = person.get("aktuellerFlug") in (option["flugNr"], option["id"])
-                if booked or self._available(option, clock):
+                if not booked and not self._available(option, clock):
+                    continue
+                if self._departure(option).date() == today:
                     raise _Stop("Heute ist noch ein Ersatzflug möglich. Kein Hotelanspruch.")
             question = f"Soll ich Ihnen für die Nacht ab dem {today:%d.%m.%Y} ein Hotel buchen?"
         elif action == "lounge":
@@ -506,6 +536,12 @@ class Partner:
         elif action == "bahn-gutschein":
             if dest not in DOMESTIC:
                 raise _Stop("Bahn-Gutscheine gibt es nur für Ziele innerhalb Deutschlands.")
+            # A voucher replaces the flight choice. Re-confirm if that choice changed.
+            schedule, clock = await self._schedule(person, conditions)
+            alternatives = tuple(sorted(
+                (f["id"], f["stat"], self._departure(f))
+                for f in schedule if self._available(f, clock)
+            ))
             city = DESTINATIONS.get(dest, dest)
             question = f"Soll ich Ihnen statt eines Fluges einen Bahn-Gutschein nach {city} ausstellen?"
         else:
@@ -516,7 +552,7 @@ class Partner:
         state = (
             person["status"], person.get("aktuellerFlug"),
             person.get("sonderstatus"), person.get("anschlussInfo"), person.get("vielflieger"),
-            conditions.connection_affected(person, self._day(None)),
+            conditions.connection_affected(person, self._day(None)), alternatives,
         )
         return _Proposal(action, body, question, state, rules, flight)
 
@@ -556,7 +592,9 @@ class Partner:
             proposal.action, body.get("flugId", ""), body.get("grund", ""), body.get("zusammenfassung", "")
         )
         if current != proposal:
-            raise _Stop("Angebot oder Regeln geändert. Neu vorbereiten und erneut Zustimmung einholen.")
+            why = ("Die Streikregeln haben sich geändert." if current.rules != proposal.rules else
+                   "Das Angebot oder die verfügbaren Flüge haben sich geändert.")
+            raise _Stop(why + " Neu prüfen, vorbereiten und erneut Zustimmung einholen.")
         # A caller may have interrupted or corrected the request during preflight.
         if still_confirmed is not None:
             try:
@@ -578,18 +616,20 @@ class Partner:
             response = await self._client.post(action, json=proposal.body)
             if 400 <= response.status_code < 500 and response.status_code != 408:
                 held.remove(action)
+                if response.status_code != 429:
+                    self._bookings.rejected.add((pid, action, proposal.body.get("flugId", "")))
                 return _reply(
                     self._backoff(response) if response.status_code == 429 else
-                    "SpreeAir hat die Anfrage abgelehnt. Buchungsstand und Alternativen neu prüfen. "
-                    "Neue Zustimmung einholen, nicht automatisch wiederholen.",
+                    "SpreeAir hat die Anfrage abgelehnt. Buchungsstand prüfen. "
+                    "Andere Option oder Rückruf anbieten, neu bestätigen lassen. Nicht wiederholen.",
                     "fehler", aktion=action, http_status=response.status_code,
                 )
-            if 200 <= response.status_code < 300:
+            if response.status_code == 200:
                 data = _json(response)
         except httpx.HTTPError:
             pass
 
-        # A booking can be verified independently even after a timeout.
+        # Reconcile a possible write even on timeout. A read alone cannot prove this POST succeeded.
         try:
             current = await self._current()
         except (httpx.HTTPError, _Stop, KeyError, ValueError, TypeError):
@@ -598,7 +638,7 @@ class Partner:
         if not receipt:
             return _reply(
                 "Ergebnis ungeklärt. Keinen Erfolg zusagen und nicht erneut absenden. "
-                "Klärung durch SpreeAir anbieten.",
+                "Buchungsstand durch Mitarbeiter prüfen lassen. Rückruf anbieten.",
                 "unklar", aktion=action,
             )
         held.remove(action)
@@ -611,23 +651,24 @@ class Partner:
         action = proposal.action
         if data.get("passagierId", pid) != pid:
             return {}
-        if proposal.flight:
-            flight = proposal.flight
-            if (current.get("aktuellerFlug") not in (flight["flugNr"], flight["id"])
-                    or current.get("status") != "UMGEBUCHT"):
-                return {}
-            fields = ("flugNr", "ziel", "datum", "abflug", "stat", "verspaetungMin")
-            result = {k: flight[k] for k in fields if k in flight}
-            if data.get("status") == "OK" and data.get("neuerFlug") == flight["flugNr"]:
-                if data.get("vorgangId"):
-                    result["vorgangId"] = data["vorgangId"]
-            return result
         if (
             data.get("fehler") or data.get("error") or data.get("erfolg") is False
             or data.get("ok") is False or data.get("success") is False
             or data.get("status", "OK") not in ("OK", "ERSTELLT", "GEBUCHT", "ANGELEGT")
         ):
             return {}
+        if proposal.flight:
+            flight = proposal.flight
+            if (data.get("passagierId") != pid or data.get("status") != "OK"
+                    or data.get("neuerFlug") != flight["flugNr"]
+                    or current.get("aktuellerFlug") not in (flight["flugNr"], flight["id"])
+                    or current.get("status") != "UMGEBUCHT"):
+                return {}
+            fields = ("flugNr", "ziel", "zielName", "datum", "abflug", "stat", "verspaetungMin")
+            result = Partner._display({k: flight[k] for k in fields if k in flight})
+            if data.get("vorgangId"):
+                result["vorgangId"] = data["vorgangId"]
+            return result
         if action == "lounge":
             # The partner manual omits the response schema. Require tangible evidence.
             for field in ("loungeId", "loungePassId", "loungeCode", "zugangscode", "gutscheinId"):

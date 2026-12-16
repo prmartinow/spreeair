@@ -1,7 +1,8 @@
 """The live partner adapter is tested entirely against a synthetic HTTP transport."""
 
 import asyncio
-from datetime import date
+from datetime import date, datetime
+from unittest.mock import patch
 import json
 from unittest import IsolatedAsyncioTestCase
 
@@ -189,12 +190,13 @@ class TestPartner(IsolatedAsyncioTestCase):
         assert result["beleg"]["gutscheinId"] == "B-2"
         assert self.posts == [("bahn-gutschein", {"passagierId": "P-1"})]
 
-    async def test_timeout_recovers_from_independent_passenger_read(self):
+    async def test_timeout_with_changed_record_still_needs_desk_review(self):
         await self.verify()
         self.timeout = True
         result = await self.api.bestaetigen(await self.offer(), True)
-        assert result["status"] == "erfolg" and result["beleg"]["flugNr"] == "SPR 23"
-        assert "vorgangId" not in result["beleg"]
+        assert result["status"] == "unklar" and "beleg" not in result
+        assert (await self.api.passagier())["passagier"]["aktuellerFlug"] == "SPR 23"
+        assert (await self.api.vorbereiten("umbuchung", "F-23"))["status"] == "fehler"
         assert len(self.posts) == 1
 
     async def test_legacy_ok_without_readback_holds_until_handoff(self):
@@ -228,7 +230,10 @@ class TestPartner(IsolatedAsyncioTestCase):
         result = await self.api.bestaetigen(token, True)
         assert result["status"] == "fehler" and result["http_status"] == 409
         assert (await self.api.bestaetigen(token, True))["status"] == "fehler"
-        assert await self.offer() != token
+        assert (await self.api.vorbereiten("umbuchung", "F-23"))["status"] == "fehler"
+        assert not (await self.api.fluege())["fluege"]
+        assert not (await self.api.flug("F-23"))["verfuegbar"]
+        assert await self.offer("bahn-gutschein")
         assert len(self.posts) == 1
 
     async def test_last_seat_booked_today_precludes_hotel_even_when_full(self):
@@ -481,4 +486,57 @@ class TestPartner(IsolatedAsyncioTestCase):
             await booking
         assert (await second.bestaetigen(b, True))["status"] == "fehler"
         assert (await second.passagier())["offen"] == ["bahn-gutschein"]
+        assert len(self.posts) == 1
+
+    async def test_no_missing_or_stale_header_can_restore_a_departed_flight(self):
+        class BerlinClock(datetime):
+            @classmethod
+            def now(cls, tz):
+                return cls(2026, 12, 16, 20, 6, tzinfo=tz)
+
+        with patch("spreeair.partner.datetime", BerlinClock):
+            api = self.make_api(today=None, allow_writes=True)
+            await self.verify(api)
+            for stamp in ("", "bad", "Wed, 16 Dec 2026 18:00:00 GMT"):
+                self.headers["Date"] = stamp
+                assert not (await api.fluege())["fluege"]
+                assert not (await api.flug("F-23"))["verfuegbar"]
+                assert (await api.vorbereiten("umbuchung", "F-23"))["status"] == "fehler"
+        assert not self.posts
+
+    async def test_even_matching_record_cannot_override_missing_ok_or_refusal(self):
+        for code, response in (
+            (200, {"status": "OK", "neuerFlug": "SPR 23", "error": "failed"}),
+            (200, {"status": "OK", "neuerFlug": "SPR 24"}),
+            (200, {"status": "ABGELEHNT"}), (200, {}), (202, self.responses["umbuchung"]),
+            (503, {}),
+        ):
+            self.person.update(status="GESTRANDET", aktuellerFlug=None)
+            self.api = self.make_api(allow_writes=True)
+            self.post_code, self.responses["umbuchung"] = code, response
+            await self.verify()
+            result = await self.api.bestaetigen(await self.offer(), True)
+            assert result["status"] == "unklar" and "beleg" not in result
+            assert (await self.api.vorbereiten("umbuchung", "F-23"))["status"] == "fehler"
+        assert len(self.posts) == 6
+
+    async def test_rail_refreshes_inventory_rules_and_notices_and_reasks_after_seat_loss(self):
+        reads = []
+
+        def observe(request):
+            reads.append(request.url.path.split("/")[-1])
+            return self.airline(request)
+
+        self.api = self.make_api(allow_writes=True, handler=observe)
+        await self.verify()
+        token = await self.offer("bahn-gutschein")
+        reads.clear()
+        self.flight["freiePlaetze"] = 0
+        result = await self.api.bestaetigen(token, True)
+        assert {"P-1", "regeln", "lage", "fluege"} <= set(reads)
+        assert result["status"] == "fehler" and "erneut" in result["hinweis"]
+        assert (await self.api.bestaetigen(token, True))["status"] == "fehler"
+        assert not self.posts
+        new = await self.offer("bahn-gutschein")
+        assert (await self.api.bestaetigen(new, True))["status"] == "erfolg"
         assert len(self.posts) == 1
