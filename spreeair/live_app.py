@@ -3,12 +3,15 @@
 import asyncio
 import logging
 import os
+from contextlib import suppress
 from collections import deque
 from pathlib import Path
 from time import monotonic
 
 from fastapi import FastAPI, Request, WebSocket
 from fastapi.responses import FileResponse, RedirectResponse, Response
+
+from starlette.websockets import WebSocketDisconnect, WebSocketState
 
 from .access import LOGIN, _allow, configured_gate
 
@@ -90,6 +93,9 @@ def make_app(run, factory, *, writable=False):
             return
         async with active:
             await run(socket, factory, allow_writes=writable, limit=min(270, expiry - monotonic()))
-        await socket.close()
+        if (socket.client_state == WebSocketState.CONNECTED
+                and socket.application_state == WebSocketState.CONNECTED):
+            with suppress(WebSocketDisconnect):
+                await socket.close()
 
     return app

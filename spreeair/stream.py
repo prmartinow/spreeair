@@ -6,7 +6,7 @@ from time import monotonic, time
 
 from livekit import rtc
 from livekit.agents.voice import io
-from starlette.websockets import WebSocketDisconnect
+from starlette.websockets import WebSocketDisconnect, WebSocketState
 
 INPUT_RATE = 16_000
 OUTPUT_RATE = 24_000
@@ -125,7 +125,8 @@ async def bridge(socket, factory, *, allow_writes=False, limit=270):
         stopped.set()
 
     async def tool(event):
-        emit({"type": "tool", "text": event["message"]})
+        emit({"type": "tool", "name": event["name"], "status": event["status"],
+              "text": event["message"]})
 
     speaker = Speaker(emit)
 
@@ -192,9 +193,11 @@ async def bridge(socket, factory, *, allow_writes=False, limit=270):
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-        with suppress(Exception):
-            async with asyncio.timeout(1):
-                await socket.send_json({"type": "error", "message": error} if error else {"type": "end"})
+        if (socket.client_state == WebSocketState.CONNECTED
+                and socket.application_state == WebSocketState.CONNECTED):
+            with suppress(Exception):
+                async with asyncio.timeout(1):
+                    await socket.send_json({"type": "error", "message": error} if error else {"type": "end"})
         speaker.clear_buffer()
         for resource in (session, agent):
             if resource is not None:

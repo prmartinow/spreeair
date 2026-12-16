@@ -23,7 +23,9 @@ def client(monkeypatch):
     async def simulated(ws, factory, *, allow_writes, limit):
         assert not allow_writes and 0 < limit <= 270
         await ws.send_json({"type": "ready"})
-        await ws.receive()
+        msg = await ws.receive()
+        if msg.get("bytes") == b"closed":
+            await ws.close()
 
     app = make_app(simulated, None)
     with TestClient(app, base_url=ORIGIN, follow_redirects=False) as http:
@@ -98,3 +100,15 @@ def test_audio_frames_and_interruption():
         assert packets == [bytes(960), bytes(960), {"type": "clear"}]
 
     asyncio.run(run())
+
+
+def test_transport_already_closed(client):
+    http, _ = client
+    headers = login(client)
+    with http.websocket_connect(SOCKET, headers=headers) as ws:
+        ws.receive_json()
+        ws.send_bytes(b"closed")
+        with pytest.raises(WebSocketDisconnect):
+            ws.receive_json()
+    with http.websocket_connect(SOCKET, headers=headers) as ws:
+        assert ws.receive_json()["type"] == "ready"
