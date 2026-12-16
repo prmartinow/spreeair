@@ -125,8 +125,11 @@ async def bridge(socket, factory, *, allow_writes=False, limit=270):
         stopped.set()
 
     async def tool(event):
-        emit({"type": "tool", "name": event["name"], "status": event["status"],
-              "text": event["message"]})
+        msg = {"type": "tool", "name": event["name"], "status": event["status"],
+               "text": event["message"]}
+        if "outcome" in event:
+            msg["outcome"] = event["outcome"]
+        emit(msg)
 
     speaker = Speaker(emit)
 

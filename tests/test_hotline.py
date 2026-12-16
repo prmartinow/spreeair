@@ -110,8 +110,12 @@ class TestHotline(IsolatedAsyncioTestCase):
         assert json.loads(await self.agent.bestaetigen(True))["status"] == "fehler"
         self.partner.bestaetigen.assert_not_awaited()
         self.speech("speaking", "listening")
-        self.partner.bestaetigen.return_value = {"status": "erfolg", "beleg": {"flugNr": "SPR 23"}}
+        self.partner.bestaetigen.return_value = {
+            "status": "erfolg", "aktion": "umbuchung", "beleg": {"flugNr": "SPR 23"}
+        }
+        asyncio.get_running_loop().call_later(0.05, self.transcribe, "Ja, bitte.")
         assert json.loads(await self.agent.bestaetigen(True))["status"] == "erfolg"
+        assert self.progress.await_args.args[0]["outcome"] == "umbuchung"
         assert json.loads(await self.agent.bestaetigen(True))["status"] == "fehler"
         self.partner.bestaetigen.assert_awaited_once_with("opaque", True)
         assert "opaque" not in str(self.progress.await_args_list)
@@ -146,3 +150,53 @@ class TestHotline(IsolatedAsyncioTestCase):
         self.partner.regeln.return_value = {"status": "ok"}
         assert json.loads(await self.agent.regeln()) == {"status": "ok"}
         self.partner.regeln.assert_awaited_once()
+
+    def transcribe(self, text):
+        event = hotline.UserInputTranscribedEvent(transcript=text, is_final=True)
+        self.session.emit("user_input_transcribed", event)
+
+    async def test_unrelated_question_or_conditional_yes_cannot_authorize(self):
+        for question, reply in [
+            ("Soll ich einen Rückruf vereinbaren?", "Ja."),
+            ("Ich prüfe das für Sie.", "Ja."),
+            ("Soll ich Sie auf SPR 23 umbuchen?", "Ja, aber was ist mit meinem Koffer?"),
+            ("Soll ich Sie auf SPR 23 umbuchen?", "Ja, nur wenn es kostenlos ist."),
+            ("Should I rebook you?", "Yes, wait, no."),
+        ]:
+            await self.offer()
+            self.question = question
+            self.readback()
+            self.speech("listening", "speaking")
+            self.speech("speaking", "listening")
+            self.transcribe(reply)
+            assert json.loads(await self.agent.bestaetigen(True))["status"] == "fehler"
+        self.partner.bestaetigen.assert_not_awaited()
+
+    async def test_confirmation_does_not_cross_between_caller_turns(self):
+        await self.offer()
+        self.readback()
+        self.speech("listening", "speaking")
+        self.speech("speaking", "listening")
+        request = asyncio.create_task(self.agent.bestaetigen(True))
+        await asyncio.sleep(0)
+        self.speech("listening", "speaking")
+        self.transcribe("Ja, bitte")
+        assert json.loads(await request)["status"] == "fehler"
+        self.partner.bestaetigen.assert_not_awaited()
+
+
+@pytest.mark.parametrize("phrase", [
+    "Ja, bitte buchen Sie mich verbindlich auf diesen Flug um.", "Ja, bitte.",
+    "Ja.", "Gerne", "Ja, machen Sie das bitte!", "Ich bestätige die Umbuchung.",
+    "Yes, please.", "Yes", "Go ahead", "Yes, please do.",
+])
+def test_clear_answers(phrase):
+    assert hotline.clear_consent(phrase)
+
+
+@pytest.mark.parametrize("phrase", [
+    "", "Nur wenn", "Nein", "Nicht umbuchen", "Ja, aber", "Yes if it's free",
+    "Ja, halt!", "Ja?", "Ja, lieber den anderen.", "Ich weiß nicht", "Bitte?",
+])
+def test_ambiguous_answers(phrase):
+    assert not hotline.clear_consent(phrase)
