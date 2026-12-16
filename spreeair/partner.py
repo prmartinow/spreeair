@@ -56,9 +56,14 @@ def _tool(method):
     return run
 
 
-def _name(value: str) -> str:
-    value = value.strip().casefold().replace("ä", "ae").replace("ö", "oe").replace("ü", "ue")
-    return " ".join(value.split())
+def _name(value: str, *, transliterate: bool = False) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise _Stop("Namens- oder Ortsangabe fehlt. Keine Passagierdaten nennen.")
+    # Keep ß distinct from ss when binding a passenger ID to its recorded name.
+    value = " ".join(normalize("NFC", value).lower().split())
+    if transliterate:
+        return value.replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("ß", "ss")
+    return value
 
 
 def _alternate_spelling(value: str) -> str:
@@ -172,9 +177,10 @@ class Partner:
         if not self._person:
             raise _Stop("Zuerst Namen suchen und die Identität mit dem Geburtsjahr prüfen.")
         current = await self._detail(self._person["id"])
-        for key in ("nachname", "vorname", "wohnort", "geburtsjahr", "ziel"):
+        for key in ("nachname", "vorname", "wohnort", "geburtsjahr", "ziel", "ursprungsflug"):
             if current.get(key) != self._person.get(key):
                 self._person = self._pending = None
+                self._candidates.clear()
                 raise _Stop("Passagierdaten geändert. Bitte Identität erneut prüfen.")
         return current
 
@@ -194,34 +200,68 @@ class Partner:
             return _reply("Bitte Vor- und Nachnamen erfragen und erneut suchen.", "name_noetig")
         surname = normalize("NFC", nachname.strip())
         given_name = normalize("NFC", vorname.strip())
-        requested = (_name(surname), _name(given_name))
-        for spelling in dict.fromkeys((surname, _alternate_spelling(surname))):
-            data = await self._get("passagiere", nachname=spelling, vorname=given_name)
-            self._candidates = {
-                _identifier(row["id"]): requested for row in _items(data, "treffer")
-                if (_name(row["nachname"]), _name(row["vorname"])) == requested
-            }
-            if self._candidates:
-                break
-        if not self._candidates:
+        # Exact-match backends may store Müller and Mueller under separate IDs.
+        # Publish no candidates until every spelling has been checked successfully.
+        spellings = [
+            (last, first)
+            for last in dict.fromkeys((surname, _alternate_spelling(surname)))
+            for first in dict.fromkeys((given_name, _alternate_spelling(given_name)))
+        ]
+        allowed = {(_name(last), _name(first)) for last, first in spellings}
+        candidates = {}
+        for last, first in spellings:
+            data = await self._get("passagiere", nachname=last, vorname=first)
+            for row in _items(data, "treffer"):
+                recorded = (_name(row["nachname"]), _name(row["vorname"]))
+                if recorded not in allowed:
+                    continue
+                pid = _identifier(row["id"])
+                if candidates.setdefault(pid, recorded) != recorded:
+                    raise _Stop("Widersprüchliche Passagierdaten. Bitte erneut suchen.")
+        if not candidates:
             raise _Stop("Kein eindeutiger Namensfund. Bitte Schreibweise erfragen.")
+        self._candidates = candidates
         return _reply("Bitte das Geburtsjahr erfragen und verifizieren.", "geburtsjahr_noetig")
 
     @_tool
-    async def verifiziere(self, geburtsjahr: int, wohnort: str = "") -> dict:
+    async def verifiziere(
+        self, geburtsjahr: int, wohnort: str = "", ursprungsflug: str = "",
+    ) -> dict:
         self._person = self._pending = None
         if not self._candidates:
             raise _Stop("Bitte zuerst nach Vor- und Nachnamen suchen.")
+        if not re.fullmatch(r"[0-9]{4}", str(geburtsjahr)):
+            raise _Stop("Bitte das vierstellige Geburtsjahr erfragen.")
         people = await asyncio.gather(*(self._detail(pid) for pid in self._candidates))
-        matches = [
-            p for p in people
-            if (_name(p["nachname"]), _name(p["vorname"])) == self._candidates[p["id"]]
-            and str(p["geburtsjahr"]) == str(geburtsjahr)
-            and (not wohnort.strip() or _name(p["wohnort"]) == _name(wohnort))
-        ]
+        for person in people:
+            recorded = (_name(person["nachname"]), _name(person["vorname"]))
+            if not re.fullmatch(r"[0-9]{4}", str(person.get("geburtsjahr"))):
+                raise _Stop("Passagierdaten unvollständig. Keine Passagierdaten nennen.")
+            if recorded != self._candidates[person["id"]]:
+                self._candidates.clear()
+                raise _Stop("Passagierdaten geändert. Bitte erneut suchen.")
+
+        matches = [p for p in people if str(p["geburtsjahr"]) == str(geburtsjahr)]
         if len(matches) > 1 and not wohnort.strip():
             return _reply("Bitte zusätzlich den Wohnort erfragen.", "wohnort_noetig")
-        if len(matches) != 1:
+        if wohnort.strip():
+            city = _name(wohnort, transliterate=True)
+            matches = [p for p in matches if _name(p["wohnort"], transliterate=True) == city]
+        if len(matches) > 1 and not ursprungsflug.strip():
+            return _reply(
+                "Bitte die ursprünglich gebuchte Flugnummer erfragen.", "ursprungsflug_noetig",
+            )
+        if ursprungsflug.strip():
+            def flight_number(value: str) -> str:
+                if not isinstance(value, str) or not re.search(r"[0-9]", value):
+                    raise _Stop("Ursprüngliche Flugnummer unklar. Keine Passagierdaten nennen.")
+                return re.sub(r"[\s-]", "", value).upper()
+
+            original = flight_number(ursprungsflug)
+            matches = [p for p in matches if flight_number(p["ursprungsflug"]) == original]
+        if len(matches) > 1:
+            raise _Stop("Keine eindeutige Zuordnung. Ohne Auskunft oder Änderung an den Service verweisen.")
+        if not matches:
             raise _Stop("Identität nicht eindeutig. Angaben prüfen, keine Passagierdaten nennen.")
         self._person = matches[0]
         return _reply("Identität bestätigt.", passagier=self._trip(self._person))

@@ -265,9 +265,9 @@ class TestPartner(IsolatedAsyncioTestCase):
         assert (await self.api.passagier())["offen"] == ["umbuchung"]
         assert len(self.posts) == 1
 
-    async def test_exact_lookup_precedes_one_transliteration_and_still_requires_verification(self):
+    async def test_exact_lookup_and_transliteration_still_require_verification(self):
         await self.api.suche("Mu\u0308ller", "Klara")
-        assert self.searches == ["Müller"]
+        assert self.searches == ["Müller", "Mueller"]
         self.searches.clear()
         await self.api.suche("Mueller", "Klara")
         assert self.searches == ["Mueller", "Müller"]
