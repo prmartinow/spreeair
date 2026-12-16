@@ -25,6 +25,8 @@ class TestPartner(IsolatedAsyncioTestCase):
         }
         self.flights = [self.flight]
         self.rules = {"version": "v1", "regeln": ["Gleiches Ziel"]}
+        self.headers = {}
+        self.searches = []
         self.posts = []
         self.timeout = False
         self.post_code = 200
@@ -40,7 +42,7 @@ class TestPartner(IsolatedAsyncioTestCase):
     def make_api(self, **kwargs):
         api = Partner(
             "test-placeholder", transport=httpx.MockTransport(self.airline),
-            today=date(2026, 12, 16), **kwargs,
+            today=kwargs.pop("today", date(2026, 12, 16)), **kwargs,
         )
         self.addAsyncCleanup(api.aclose)
         return api
@@ -57,7 +59,12 @@ class TestPartner(IsolatedAsyncioTestCase):
             data = {"passagierId": "P-1", **self.responses[path]}
             return httpx.Response(self.post_code, json=data)
         if path == "passagiere":
-            data = {"treffer": list(self.people.values())}
+            self.searches.append(request.url.params["nachname"])
+            data = {"treffer": [
+                p for p in self.people.values()
+                if p["nachname"] == request.url.params["nachname"]
+                and p["vorname"] == request.url.params["vorname"]
+            ]}
         elif path.startswith("passagiere/"):
             data = self.people[path.split("/")[1]]
         elif path == "fluege":
@@ -71,7 +78,7 @@ class TestPartner(IsolatedAsyncioTestCase):
             data = {"meldungen": [{"zeit": "2026-12-16 16:30:40", "text": "Testmeldung"}]}
         else:
             raise AssertionError(path)
-        return httpx.Response(200, json=data)
+        return httpx.Response(200, json=data, headers=self.headers)
 
     async def verify(self, api=None):
         api = api or self.api
@@ -257,3 +264,65 @@ class TestPartner(IsolatedAsyncioTestCase):
         assert (await self.api.vorbereiten("umbuchung", "F-23"))["status"] == "fehler"
         assert (await self.api.passagier())["offen"] == ["umbuchung"]
         assert len(self.posts) == 1
+
+    async def test_exact_lookup_precedes_one_transliteration_and_still_requires_verification(self):
+        await self.api.suche("Mu\u0308ller", "Klara")
+        assert self.searches == ["Müller"]
+        self.searches.clear()
+        await self.api.suche("Mueller", "Klara")
+        assert self.searches == ["Mueller", "Müller"]
+        assert (await self.api.verifiziere(1980))["status"] == "fehler"
+        assert (await self.api.passagier())["status"] == "fehler"
+        self.person["nachname"] = "Weiss"
+        self.searches.clear()
+        assert (await self.api.suche("Weiß", "Klara"))["status"] == "geburtsjahr_noetig"
+        assert self.searches == ["Weiß", "Weiss"]
+        assert (await self.api.verifiziere(1971))["status"] == "ok"
+
+    async def test_response_clock_prevents_past_flight_even_after_consent(self):
+        await self.verify()
+        self.headers["Date"] = "Wed, 16 Dec 2026 18:29:59 GMT"  # 19:29:59 at BER
+        token = await self.offer()
+        self.headers["Date"] = "Wed, 16 Dec 2026 18:30:00 GMT"
+        assert (await self.api.bestaetigen(token, True))["status"] == "fehler"
+        assert not (await self.api.fluege())["fluege"]
+        assert not (await self.api.flug("F-23"))["verfuegbar"]
+        assert await self.offer("hotel")
+        assert not self.posts
+
+    async def test_delay_detail_extends_departure_cutoff_and_blocks_hotel(self):
+        await self.verify()
+        self.flight["stat"] = "DLY"
+        self.headers["Date"] = "Wed, 16 Dec 2026 18:40:00 GMT"
+        assert (await self.api.fluege())["fluege"][0]["verspaetungMin"] == 15
+        assert (await self.api.vorbereiten("hotel"))["status"] == "fehler"
+        assert await self.offer()
+        self.headers["Date"] = "Wed, 16 Dec 2026 18:46:00 GMT"
+        assert not (await self.api.fluege())["fluege"]
+        assert await self.offer("hotel")
+
+    async def test_no_invented_clock_from_bulletin_or_ambiguous_dates(self):
+        await self.verify()
+        self.flight["abflug"] = "16:00"
+        await self.api.lage()
+        for stamp in ("", "not a date", "Wed, 16 Dec 2026 22:00:00", "Thu, 17 Dec 2026 18:30:00 GMT"):
+            self.headers["Date"] = stamp
+            assert len((await self.api.fluege())["fluege"]) == 1
+
+    async def test_hotel_needs_new_consent_when_berlin_day_changes(self):
+        api = self.make_api(today=None, allow_writes=True)
+        await self.verify(api)
+        self.flights.clear()
+        self.headers["Date"] = "Wed, 16 Dec 2026 22:59:59 GMT"
+        proposal = await api.vorbereiten("hotel")
+        assert "16.12.2026" in proposal["frage"]
+        self.headers["Date"] = "Wed, 16 Dec 2026 23:00:00 GMT"
+        assert (await api.bestaetigen(proposal["vorschlag_id"], True))["status"] == "fehler"
+        assert "17.12.2026" in (await api.vorbereiten("hotel"))["frage"]
+        assert not self.posts
+
+    async def test_truthy_non_boolean_cannot_enable_writes(self):
+        api = self.make_api(allow_writes="false")
+        await self.verify(api)
+        assert (await api.vorbereiten("bahn-gutschein"))["status"] == "nur_lesen"
+        assert not self.posts
