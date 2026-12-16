@@ -2,6 +2,7 @@ const $ = id => document.getElementById(id);
 const transcript = $("transcript");
 const consent = $("consent");
 const mute = $("mute");
+const resume = $("resume");
 const chatInput = $("chatInput");
 const sendChat = $("sendChat");
 const wave = $("wave");
@@ -26,6 +27,12 @@ const english = new Map([
   ["Du kannst mich unterbrechen.", "You can interrupt me."],
   ["SpreeAir bearbeitet deine Nachricht.", "SpreeAir is working on your message."],
   ["Chat aktiv", "Chat active"],
+  ["Pausiert", "Paused"],
+  ["Keine Verbindung aktiv.", "Connection closed."],
+  ["Nach 10 Sekunden pausiert. Beim Fortsetzen bitte erneut verifizieren.",
+    "Paused after 10 seconds. Verify again when you resume."],
+  ["Neue Verbindung · Frühere Angebote bitte erneut prüfen lassen.",
+    "Reconnected · Ask the assistant to check any previous offer again."],
   ["Du kannst auf Deutsch oder Englisch schreiben.", "You can write in German or English."],
   ["Mikrofon aus", "Microphone off"],
   ["Du bist stummgeschaltet.", "You’re muted."],
@@ -147,7 +154,7 @@ function draw(time = 0) {
   }
   pen.setTransform(scale, 0, 0, scale, 0, 0);
   pen.clearRect(0, 0, width, height);
-  const call = current;
+  const call = current?.paused ? null : current;
   const mic = call?.muted ? 0 : volume(call?.input);
   const agent = volume(call?.output);
   const intensity = Math.max(mic, agent);
@@ -171,7 +178,7 @@ function draw(time = 0) {
   if (call && !call.chat) call.animation = requestAnimationFrame(draw);
 }
 
-new ResizeObserver(() => { if (!current) draw(); }).observe(wave);
+new ResizeObserver(() => { if (!current || current.paused) draw(); }).observe(wave);
 
 const outcomes = new Map([
   ["umbuchung", "Flug umgebucht"],
@@ -307,17 +314,42 @@ function playback(call, packet) {
   if (call.sources.size === 1) refresh(call);
 }
 
-function finish(call, error = "") {
-  if (!call || call !== current) return;
-  current = null;
+function disconnect(call) {
+  if (call.paused) return;
   clearTimeout(call.timeout);
   clearInterval(call.clock);
+  clearTimeout(call.typingTimer);
   cancelAnimationFrame(call.animation);
   call.socket?.close();
   call.stream?.getTracks().forEach(track => track.stop());
   call.capture?.port.close();
   clearAudio(call);
   call.ctx?.close().catch(() => {});
+}
+
+// A paused tab keeps the visible history and draft only. No live socket, mic,
+// provider session or approval survives. Reconnection always requires a click.
+function pause(call, error = "") {
+  if (call !== current || call.paused) return;
+  current = {paused: true, chat: call.chat, muted: call.muted};
+  disconnect(call);
+  copy($("fault"), error);
+  mute.hidden = mute.disabled = true;
+  resume.hidden = false;
+  $("booking").hidden = true;
+  if (call.unacknowledged && !chatInput.value) chatInput.value = call.unacknowledged;
+  chatInput.disabled = sendChat.disabled = true;
+  status("Pausiert", "Keine Verbindung aktiv.");
+  copy($("mode"), "Nach 10 Sekunden pausiert. Beim Fortsetzen bitte erneut verifizieren.");
+  draw();
+}
+
+function finish(call, error = "") {
+  if (!call || call !== current) return;
+  if (error && call.resuming && !call.ready) return pause(call, error);
+  current = null;
+  disconnect(call);
+  resume.hidden = true;
   $("active").hidden = true;
   $("setup").hidden = false;
   copy($("fault"), error);
@@ -349,8 +381,18 @@ function receive(call, data) {
       copy($("mode"), msg.allowWrites
         ? "Bestätigte Buchungen werden direkt geändert."
         : "Nur Auskunft · Buchungen bleiben unverändert.");
+      if (call.resuming) {
+        const divider = document.createElement("div");
+        divider.className = "tool";
+        copy(divider, "Neue Verbindung · Frühere Angebote bitte erneut prüfen lassen.");
+        transcript.append(divider);
+        transcript.hidden = false;
+        $("empty").hidden = true;
+        transcript.scrollTop = transcript.scrollHeight;
+      }
       if (call.chat) {
         chatInput.disabled = false;
+        sendChat.disabled = !chatInput.value.trim();
         chatInput.focus();
       } else {
         mute.disabled = false;
@@ -367,6 +409,9 @@ function receive(call, data) {
       if (Object.hasOwn(labels, msg.state)) call.state = msg.state;
       break;
     case "transcript":
+      if (call.chat && msg.role === "user" && msg.text === call.unacknowledged) {
+        call.unacknowledged = "";
+      }
       if (call.chat && msg.role === "assistant" && !msg.interim) {
         call.replyTo = msg.id || "";
         call.waiting = false;
@@ -381,6 +426,8 @@ function receive(call, data) {
       break;
     case "error":
       return finish(call, msg.message || "Die Verbindung ist fehlgeschlagen.");
+    case "idle":
+      return pause(call);
     case "end":
       // Let the last spoken sentence finish, even if the socket closes first.
       call.ending = true;
@@ -423,10 +470,14 @@ function connect(call) {
 
 async function start(event) {
   event.preventDefault();
-  if (current || !consent.checked) return;
+  const previous = current;
+  const resuming = event.currentTarget === resume;
+  if (!consent.checked || (resuming ? !previous?.paused : !!previous)) return;
+  resume.hidden = true;
   const call = current = {
-    chat: event.submitter === $("chat"), replyTo: "", waiting: false,
-    sources: new Set(), pending: new Map(), next: 0, rate: 24000, state: "connecting", muted: false,
+    chat: resuming ? previous.chat : event.submitter === $("chat"), replyTo: "", waiting: false,
+    sources: new Set(), pending: new Map(), next: 0, rate: 24000, state: "connecting",
+    resuming, muted: resuming && previous.muted, lastTyping: -Infinity,
   };
   copy($("fault"), "");
   $("setup").hidden = true;
@@ -437,9 +488,11 @@ async function start(event) {
   copy($("hangup").querySelector("span"), call.chat ? "Chat beenden" : "Auflegen");
   $("chatForm").hidden = !call.chat;
   copy($("mode"), call.chat ? "Das Mikrofon bleibt aus." : "Bitte erlaube den Mikrofonzugriff im Browser.");
-  transcript.replaceChildren();
-  transcript.hidden = true;
-  $("empty").hidden = false;
+  if (!resuming) {
+    transcript.replaceChildren();
+    transcript.hidden = true;
+    $("empty").hidden = false;
+  }
   resetBooking();
   refresh(call);
   draw();
@@ -456,6 +509,7 @@ async function start(event) {
     }).then(stream => {
       if (call !== current) return stream.getTracks().forEach(track => track.stop());
       call.stream = stream;
+      if (call.muted) stream.getAudioTracks()[0].enabled = false;
       stream.getAudioTracks()[0].onended = unavailable;
     });
     await Promise.all([permission, ctx.resume(), ctx.audioWorklet.addModule(new URL("./processor.js", import.meta.url))]);
@@ -474,13 +528,29 @@ async function start(event) {
   }
 }
 
-chatInput.oninput = () => { sendChat.disabled = !chatInput.value.trim(); };
+chatInput.oninput = () => {
+  const call = current;
+  if (!call?.chat || !call.ready || call.socket.readyState !== WebSocket.OPEN) return;
+  sendChat.disabled = !chatInput.value.trim();
+  // Signal actual edits only. Never send draft text or a periodic keepalive.
+  const typing = () => {
+    if (call !== current || call.socket.readyState !== WebSocket.OPEN) return;
+    call.socket.send(JSON.stringify({typing: true}));
+    call.lastTyping = performance.now();
+  };
+  clearTimeout(call.typingTimer);
+  const remaining = call.lastTyping + 1000 - performance.now();
+  if (remaining > 0) call.typingTimer = setTimeout(typing, remaining);
+  else typing();
+};
 $("chatForm").onsubmit = event => {
   event.preventDefault();
   const text = chatInput.value.trim();
   const call = current;
   if (!call?.chat || !call.ready || call.ending || !text || call.socket.readyState !== WebSocket.OPEN) return;
+  clearTimeout(call.typingTimer);
   call.socket.send(JSON.stringify({text, replyTo: call.replyTo}));
+  call.unacknowledged = text;
   call.replyTo = "";
   call.waiting = true;
   chatInput.value = "";
@@ -490,6 +560,7 @@ $("chatForm").onsubmit = event => {
 };
 consent.onchange = () => { $("start").disabled = $("chat").disabled = !consent.checked; };
 $("setup").onsubmit = start;
+resume.onclick = start;
 $("hangup").onclick = () => finish(current);
 mute.onclick = () => {
   current.muted = !current.muted;

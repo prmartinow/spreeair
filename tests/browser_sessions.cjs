@@ -83,6 +83,7 @@ async function caller(browser, chat) {
       mic.offset.value = 0;
       mic.connect(stream);
       mic.start();
+      window.track = stream.stream.getAudioTracks()[0];
       return stream.stream;
     };
   });
@@ -136,6 +137,36 @@ async function simultaneous(browser, scenario) {
   await a.turn("Leipzig", "Verified passenger");
   const question = "Shall I issue a train voucher to Munich instead of a flight?";
   await both(c => c.turn("Train please", question));
+  if (scenario === "idle") {
+    const started = Date.now();
+    // Reset the synthetic microphone to silence. Frames keep flowing.
+    await a.page.evaluate(() => { mic.offset.value = 0; });
+    await b.page.waitForTimeout(2200);
+    await b.page.fill("#chatInput", "Yes, please");
+    const paused = c => c.page.waitForSelector("#resume:visible", {timeout: 12500});
+    await paused(a);
+    assert(Date.now() - started >= 9250 && Date.now() - started < 11500);
+    assert.equal(await a.page.evaluate(() => track.readyState), "ended");
+    assert.equal(await b.page.isVisible("#resume"), false);
+    await paused(b);
+    assert(Date.now() - started >= 11800);
+    assert.equal(await b.page.inputValue("#chatInput"), "Yes, please");
+    assert(await b.page.isDisabled("#sendChat"));
+    await b.page.selectOption("#language", "de");
+    assert.equal(await b.page.innerText("#resume"), "Fortsetzen");
+    await both(c => c.page.click("#resume"));
+    await a.page.waitForSelector("#mute:enabled");
+    assert.equal(await a.page.evaluate(() => track.readyState), "live");
+    await b.page.waitForSelector("#chatInput:enabled");
+    assert.equal(await b.page.inputValue("#chatInput"), "Yes, please");
+    assert((await b.history()).includes(question));
+    assert.equal(await b.page.innerText("#bookOffer"), "–");
+    // Neither the draft nor a later yes can approve the old session's offer.
+    await b.page.click("#sendChat");
+    await b.hear("Human review available");
+    await both(c => c.page.click("#hangup"));
+    return;
+  }
   await a.say("Yes, please");
   if (scenario === "pending") {
     await a.page.locator("#transcript").getByText(/Processing/).first().waitFor();

@@ -60,7 +60,7 @@ def test_language_across_sign_in(browser_run):
     browser_run(make_app(None, None), "language")
 
 
-@pytest.mark.parametrize("case", ["voices", "mixed", "tie", "pending"])
+@pytest.mark.parametrize("case", ["voices", "mixed", "tie", "pending", "idle"])
 def test_concurrent_namesakes(monkeypatch, browser_run, case):
     """Only the model and airline transport are scripted. Browser and agent are real."""
     import asyncio
@@ -176,7 +176,9 @@ def test_concurrent_namesakes(monkeypatch, browser_run, case):
     monkeypatch.setattr(DeepslateSession, "send_tool_response", result)
     factory = partial(hotline.create_session, coordinator=shared)
     browser_run(make_app(bridge, factory, writable=True), case)
-    if case == "tie":
+    if case == "idle":
+        assert len(approvals) == 1 and not desk.posts
+    elif case == "tie":
         assert not approvals and not desk.posts
     else:
         assert len(approvals) == 2 and approvals[0][0] is not approvals[1][0]

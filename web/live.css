@@ -27,8 +27,8 @@ nav #language {margin-left:20px}
 #setup label {display:flex; cursor:pointer; font-size:14px; font-weight:650; align-items:flex-start; gap:10px}
 #consent {width:19px; height:19px; margin:1px 0; cursor:pointer; flex-shrink:0; accent-color:var(--ink)}
 .panel button {border-radius:13px; font-size:16px; font-weight:700; min-height:52px; border:1px solid transparent}
-#start {background:var(--accent); color:#141f27}
-#start:enabled:hover {background:#ff7447}
+#start, #resume {background:var(--accent); color:#141f27}
+#start:enabled:hover, #resume:hover {background:#ff7447}
 #start:disabled {opacity:1; color:#723921; background:#ffceb0}
 #chat {background:var(--ink); color:white}
 #chat:enabled:hover {background:#23546d}
@@ -96,7 +96,7 @@ nav #language {margin-left:20px}
   .chatting .stage, .chatting .intro, .chatting footer {display:none}
   .chatting .panel, #chatForm {padding:12px}
   .chatting #mode {margin-bottom:8px; font-size:12px}
-  .chatting #hangup {min-height:38px}
+  .chatting #hangup, .chatting #resume {min-height:38px}
   .chatting .conversation {height:clamp(300px, 100dvh - 220px, 700px)}
   .chatting #empty {font-size:14px; padding:16px; overflow:auto}
   .chatting .stream {height:0; flex:1}

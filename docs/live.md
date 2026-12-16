@@ -9,6 +9,12 @@ Choose **Deutsch** or **English** in the top right of the login page or hotline.
 
 The status above the controls shows whether changes are enabled. **Nur Auskunft** means the airline cannot be changed. A green check in the conversation appears only after the backend has evidence for the action it names. Check the team's airline record after the call. A callback records a request for a human to call later.
 
+## Idle calls and chats
+
+After 10 seconds without activity the server ends the provider session and releases the connection. The browser stops the microphone and shows **Resume** or **Fortsetzen**. Detected speech, assistant audio, sent messages and actual edits to a chat draft count as activity. Typing sends a rate-limited signal without draft contents. Silence and open tabs do not keep the connection alive. An airline request in progress, including a delayed booking check, finishes before the idle clock can expire.
+
+Resume opens a new connection in the same mode. The visible history and unsent draft stay in that tab only. The new agent has no previous conversation history. It must reverify the passenger and check any offer again. No message, approval or booking is replayed. Resuming uses the standard login, start limits and call duration. Closing or reloading the tab loses local history. A login that has expired needs a new sign-in.
+
 ## How it works
 
 The browser opens one authenticated WebSocket per conversation. Text and voice share the same login, capacity limits, passenger checks and airline tools. The chat endpoint `/live/api/chat` sends typed turns to Opal with speech synthesis disabled. A typed confirmation has to reference the most recent matching offer shown in this chat. A new message or disconnect invalidates the previous answer. The server keeps the airline proposal identifier private.
