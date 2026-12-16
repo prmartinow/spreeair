@@ -1,0 +1,147 @@
+// Offline browser test. No server, provider credentials or real microphone needed.
+const { chromium } = require("playwright");
+const assert = require("node:assert/strict");
+const path = require("node:path");
+
+const server = require("node:http").createServer((req, res) => {
+  const file = req.url === "/demo/live" ? "live.html" : req.url.slice("/demo/assets/".length);
+  const files = ["live.html", "live.js", "live.css", "style.css", "dm-sans.woff2", "mark.svg", "processor.js"];
+  if (!files.includes(file)) return res.writeHead(404).end();
+  const types = {html:"text/html", css:"text/css", js:"text/javascript", svg:"image/svg+xml", woff2:"font/woff2"};
+  res.writeHead(200, {
+    "Content-Type": types[file.split(".").pop()],
+    "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'",
+  });
+  require("node:fs").createReadStream(path.join(__dirname, "../web", file)).pipe(res);
+});
+
+async function exercise(browser) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 840 } });
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  page.on("pageerror", e => errors.push(e.message));
+  const root = "http://127.0.0.1:" + server.address().port + "/demo/";
+  const calls = [];
+  await page.routeWebSocket("**", ws => {
+    const call = {ws, frames: [], closed: false};
+    calls.push(call);
+    ws.onMessage(packet => call.frames.push(packet));
+    ws.onClose(() => { call.closed = true; });
+  });
+  await page.addInitScript(() => {
+    window.tracks = [];
+    window.audio = [];
+    const play = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (...args) {
+      window.audio.push(this);
+      return play.apply(this, args);
+    };
+    navigator.mediaDevices.getUserMedia = async () => {
+      if (window.deny) throw new DOMException("Denied", "NotAllowedError");
+      const ctx = new AudioContext({sampleRate: 48000});
+      const source = ctx.createOscillator();
+      const out = ctx.createMediaStreamDestination();
+      source.connect(out);
+      source.start();
+      window.tracks.push(...out.stream.getTracks());
+      if (window.delay) await new Promise(resolve => { window.release = resolve; });
+      return out.stream;
+    };
+  });
+  await page.goto(root + "live");
+  await page.evaluate(() => document.fonts.ready);
+  const wait = async test => {
+    for (let n = 0; n < 120; n++) {
+      if (test()) return;
+      await page.waitForTimeout(25);
+    }
+    assert.fail("Timed out waiting for " + test);
+  };
+  const send = msg => calls.at(-1).ws.send(JSON.stringify(msg));
+  const start = async () => {
+    await page.check("#consent");
+    await page.click("#start");
+  };
+  assert(await page.isDisabled("#start"));
+  assert.equal(await page.evaluate(() => tracks.length), 0);
+  assert.equal(calls.length, 0);
+  if (process.env.LIVE_SCREENSHOTS) await page.screenshot({path: ".browser/live.png"});
+  await start();
+  await wait(() => calls.length === 1);
+  const first = calls[0];
+  assert.equal(first.ws.url(), root.replace("http:", "ws:") + "api/live");
+  await page.waitForTimeout(150);
+  assert.equal(first.frames.length, 0);
+  send({type: "ready", sampleRate: 22050, allowWrites: false});
+  await wait(() => first.frames.length >= 5);
+  assert(first.frames.every(frame => Buffer.isBuffer(frame) && frame.length === 640));
+  assert(first.frames.some(frame => frame.some(byte => byte !== 0)));
+  assert.match(await page.textContent("#mode"), /Nur Auskunft/);
+  await page.click("#mute");
+  assert.equal(await page.evaluate(() => tracks[0].enabled), false);
+  await page.waitForTimeout(60);
+  const count = first.frames.length;
+  await page.waitForTimeout(150);
+  assert.equal(first.frames.length, count);
+  await page.click("#mute");
+  await wait(() => first.frames.length > count);
+  send({type: "state", state: "thinking"});
+  send({type: "transcript", role: "user", text: "Mein Flug wurde gestrichen."});
+  send({type: "tool", text: "Flüge gesucht"});
+  send({type: "transcript", role: "assistant", text: "Gern. <b>Wohin</b> möchten Sie fliegen?"});
+  await page.waitForSelector("#transcript .entry p");
+  assert.equal(await page.locator("#transcript b").count(), 0);
+  assert.match(await page.textContent("#status"), /Moment/);
+  const packet = Buffer.alloc(44100);
+  packet.writeInt16LE(-8192);
+  first.ws.send(packet);
+  first.ws.send(packet);
+  await page.waitForFunction(() => audio.length === 2);
+  assert.deepEqual(await page.evaluate(() => [audio[0].buffer.sampleRate, audio[0].buffer.getChannelData(0)[0]]), [22050, -0.25]);
+  assert.match(await page.textContent("#status"), /spricht/);
+  send({type: "clear"});
+  await page.waitForFunction(() => audio.every(source => source.onended === null));
+  assert.match(await page.textContent("#status"), /höre zu/);
+  if (process.env.LIVE_SCREENSHOTS) await page.screenshot({path: ".browser/live-active.png"});
+  await page.setViewportSize({width: 360, height: 780});
+  if (process.env.LIVE_SCREENSHOTS) await page.screenshot({path: ".browser/live-mobile.png", fullPage:true});
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.click("#hangup");
+  await wait(() => first.closed);
+  assert(await page.evaluate(() => tracks[0].readyState === "ended"));
+  assert(await page.isDisabled("#start"));
+  await start();
+  await wait(() => calls.length === 2);
+  send({type:"ready", sampleRate:24000, allowWrites:true});
+  await page.waitForSelector("#mute:enabled");
+  assert.match(await page.textContent("#mode"), /geändert/);
+  assert.equal(await page.textContent("#transcript"), "");
+  calls[1].ws.send(Buffer.alloc(4800));
+  send({type:"end"});
+  await page.waitForSelector("#setup");
+  assert(await page.evaluate(() => audio.at(-1).buffer.sampleRate === 24000));
+  await start();
+  await wait(() => calls.length === 3);
+  send({type:"error", message:"Kein Dienst verfügbar."});
+  await page.waitForSelector("#fault:not(:empty)");
+  assert.match(await page.textContent("#fault"), /Kein Dienst/);
+  await page.evaluate(() => { window.deny = true; });
+  await start();
+  await page.waitForSelector("#fault:not(:empty)");
+  assert.match(await page.textContent("#fault"), /Mikrofon/);
+  await page.evaluate(() => { window.deny = false; window.delay = true; });
+  await start();
+  await page.waitForFunction(() => !!window.release);
+  await page.click("#hangup");
+  await page.evaluate(() => window.release());
+  await page.waitForFunction(() => tracks.every(t => t.readyState === "ended"));
+  assert.equal(calls.length, 3);
+  assert.deepEqual(errors, []);
+  console.log("Live call passed: consent, synthetic audio, mute, transcript, interruption, hangup and errors");
+}
+
+(async () => {
+  const browser = await chromium.launch();
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  try { await exercise(browser); } finally { server.close(); await browser.close(); }
+})().catch(err => { console.error(err); process.exitCode = 1; });

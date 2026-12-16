@@ -1,0 +1,68 @@
+.airport, h2 {display:flex; align-items:center; gap:10px}
+.airport {margin-left:auto; font:700 14px var(--mono); letter-spacing:1.6px}
+.airport svg {width:23px; height:23px}
+.demo {font-size:14px; color:#52686f; margin-bottom:5px}
+.desk {display:grid; grid-template-columns:1.06fr 1fr; gap:22px}
+.desk section {min-width:0; display:flex; flex-direction:column}
+.phone {min-height:clamp(480px, 100dvh - 300px, 660px)}
+.stage {background:#122f41; padding:24px 28px 30px; color:white; text-align:center; flex:1; display:flex; flex-direction:column}
+.stage h2 {font-size:16px; font-weight:600}
+.stage svg {width:22px; height:22px; color:#ffb68f}
+#timer {font:500 15px var(--mono); color:#c6d6dc; letter-spacing:1px}
+#wave {width:100%; min-height:130px; contain:size; flex:1 1 0px; height:0; margin:9px auto}
+#status {display:block; font-size:clamp(22px, 2.2vw, 29px); line-height:1.15; font-weight:640; letter-spacing:-.8px; margin:0; color:white}
+#status::before {display:none}
+#hint {color:#b9cdd7; margin-top:7px; font-size:14px; text-align:center}
+.panel {padding:23px 28px 26px}
+#setup {display:grid; gap:15px}
+#privacy, #mode {font-size:14px; color:#485f6c}
+#setup label {display:flex; cursor:pointer; font-size:14px; font-weight:650; align-items:flex-start; gap:10px}
+#consent {width:19px; height:19px; margin:1px 0; cursor:pointer; flex-shrink:0; accent-color:var(--ink)}
+.panel button {border-radius:13px; font-size:16px; font-weight:700; min-height:52px; border:1px solid transparent}
+#start {background:var(--accent); color:#141f27}
+#start:enabled:hover {background:#ff7447}
+#start:disabled {opacity:1; color:#723921; background:#ffceb0}
+#mode {text-align:center; margin-bottom:20px}
+.controls {display:flex; gap:10px}
+.controls button {flex:1}
+#hangup {background:#b43121; color:white}
+#hangup:hover {background:#982416}
+#mute {border-color:#c5cecf}
+#mute[aria-pressed=false] .slash {display:none}
+#mute:enabled:hover {background:#f0f3f3}
+#mute[aria-pressed=true] {background:var(--ink); color:white}
+.conversation .row {border-bottom:1px solid var(--edge); padding:25px 28px}
+.conversation svg {color:var(--muted); width:21px; height:21px}
+#empty {margin:auto; padding:40px 11% 70px; text-align:center; max-width:540px}
+#empty .small {color:#91411e}
+#empty p:first-of-type {font-size:clamp(21px, 2vw, 28px); letter-spacing:-.75px; font-weight:610; line-height:1.3; margin:15px auto 18px; text-wrap:balance}
+#empty p:last-child {font-size:15px; color:#526875; text-wrap:pretty}
+.stream {height:0; flex:1 1 0px}
+.stream:focus-visible {outline:3px solid #ee764399; outline-offset:-4px}
+.tool {background:#fff0e3; color:#81380e; font-size:14px; padding:10px 15px; border-radius:10px; margin-bottom:20px; overflow-wrap:anywhere}
+@media (max-width:980px) {
+  .desk {gap:14px}
+  .stage, .panel, .conversation .row {padding:20px}
+  .panel button {font-size:14px}
+  #empty {padding:32px 7% 56px}
+}
+@media (max-width:780px) {
+  .desk {display:flex; flex-direction:column}
+  .intro {display:block; margin:19px 0 14px}
+  h1 {font-size:clamp(26px, 7.7vw, 34px); letter-spacing:-1.3px; margin:5px 0}
+  .demo {font-size:13px}
+  .phone {min-height:0}
+  .stage, .panel, .conversation .row {padding:17px}
+  .stage h2 {font-size:15px}
+  #wave {min-height:clamp(70px, 12vh, 105px); margin:4px 0}
+  #hint {font-size:13px}
+  #setup {gap:12px}
+  #privacy, #setup label {font-size:13px}
+  #empty {padding:30px 7%}
+  .stream {flex:auto; height:clamp(280px, 48dvh, 530px)}
+  .controls {gap:7px}
+}
+@media (max-width:380px) {
+  .controls button {font-size:13px; gap:4px}
+  .controls svg {width:16px}
+}

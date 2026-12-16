@@ -1,0 +1,276 @@
+const $ = id => document.getElementById(id);
+const transcript = $("transcript");
+const consent = $("consent");
+const mute = $("mute");
+const wave = $("wave");
+const pen = wave.getContext("2d");
+const labels = {
+  connecting: ["Verbindung wird aufgebaut", "Bitte warte einen Moment."],
+  listening: ["Ich höre zu", "Sprich einfach los."],
+  thinking: ["Einen Moment bitte", "Dein Anliegen wird bearbeitet."],
+  speaking: ["SpreeAir spricht", "Du kannst mich unterbrechen."],
+};
+let current;
+
+function status(title, hint) {
+  $("status").textContent = title;
+  $("hint").textContent = hint;
+}
+
+function refresh(call) {
+  const phase = call.sources.size ? "speaking" : call.state;
+  const [title, hint] = labels[phase];
+  const muted = call.muted;
+  status(muted && phase === "listening" ? "Mikrofon aus" : title,
+    muted ? "Du bist stummgeschaltet." : hint);
+  mute.setAttribute("aria-pressed", String(muted));
+  mute.querySelector("span").textContent = muted ? "Mikrofon an" : "Stummschalten";
+}
+
+// Both meters use the audio actually flowing through the browser graph.
+const samples = new Float32Array(512);
+function volume(meter) {
+  if (!meter) return 0;
+  meter.getFloatTimeDomainData(samples);
+  let energy = 0;
+  for (const sample of samples) energy += sample * sample;
+  return Math.min(1, Math.sqrt(energy / samples.length) * 7);
+}
+
+function draw(time = 0) {
+  const {clientWidth: width, clientHeight: height} = wave;
+  const scale = window.devicePixelRatio || 1;
+  if (wave.width !== Math.round(width * scale) || wave.height !== Math.round(height * scale)) {
+    wave.width = Math.round(width * scale);
+    wave.height = Math.round(height * scale);
+  }
+  pen.setTransform(scale, 0, 0, scale, 0, 0);
+  pen.clearRect(0, 0, width, height);
+  const call = current;
+  const mic = call?.muted ? 0 : volume(call?.input);
+  const agent = volume(call?.output);
+  const intensity = Math.max(mic, agent);
+  const count = Math.floor(width / 7);
+  const step = width / count;
+  pen.lineWidth = 3.6;
+  pen.lineCap = "round";
+  for (let i = 0; i < count; i++) {
+    const x = step * (i + 0.5);
+    const envelope = Math.sin(Math.PI * x / width) ** 2;
+    const pulse = Math.abs(Math.sin(i * 0.21 + time * 0.005) * Math.cos(i * 0.73 - time * 0.003));
+    const level = call ? 0.05 + intensity * 0.9 : 0.55;
+    const bar = height * 0.48 * envelope * level * (0.25 + 0.75 * pulse);
+    pen.strokeStyle = agent > mic ? "#80e3ce" : "#ff996b";
+    pen.globalAlpha = 0.35 + 0.65 * envelope;
+    pen.beginPath();
+    pen.moveTo(x, height / 2 - bar);
+    pen.lineTo(x, height / 2 + bar);
+    pen.stroke();
+  }
+  if (call) call.animation = requestAnimationFrame(draw);
+}
+
+new ResizeObserver(() => { if (!current) draw(); }).observe(wave);
+
+function append(message) {
+  if (!message.text?.trim()) return;
+  const follow = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 60;
+  const entry = document.createElement("div");
+  if (message.type === "tool") {
+    entry.className = "tool";
+    entry.textContent = message.text;
+  } else {
+    const user = message.role === "user";
+    entry.className = user ? "entry you" : "entry";
+    const name = document.createElement("span");
+    name.className = "name";
+    name.textContent = user ? "Du" : "SpreeAir";
+    const line = document.createElement("p");
+    line.textContent = message.text;
+    entry.append(name, line);
+  }
+  $("empty").hidden = true;
+  transcript.hidden = false;
+  transcript.append(entry);
+  if (follow) transcript.scrollTop = transcript.scrollHeight;
+}
+
+function clearAudio(call) {
+  for (const source of call.sources) {
+    source.onended = null;
+    source.stop();
+    source.disconnect();
+  }
+  call.sources.clear();
+  call.next = 0;
+}
+
+function playback(call, packet) {
+  const {ctx, rate} = call;
+  const view = new DataView(packet);
+  const buffer = ctx.createBuffer(1, packet.byteLength / 2, rate);
+  const channel = buffer.getChannelData(0);
+  for (let i = 0; i < channel.length; i++) channel[i] = view.getInt16(i * 2, true) / 32768;
+  const source = ctx.createBufferSource();
+  source.buffer = buffer;
+  source.connect(call.output);
+  source.onended = () => {
+    source.disconnect();
+    call.sources.delete(source);
+    if (!call.sources.size) {
+      if (call.ending) finish(call);
+      else refresh(call);
+    }
+  };
+  if (call.next <= ctx.currentTime) call.next = ctx.currentTime + 0.04;
+  source.start(call.next);
+  call.next += buffer.duration;
+  call.sources.add(source);
+  if (call.sources.size === 1) refresh(call);
+}
+
+function finish(call, error = "") {
+  if (!call || call !== current) return;
+  current = null;
+  clearTimeout(call.timeout);
+  clearInterval(call.clock);
+  cancelAnimationFrame(call.animation);
+  call.socket?.close();
+  call.stream?.getTracks().forEach(track => track.stop());
+  call.capture?.port.close();
+  clearAudio(call);
+  call.ctx?.close().catch(() => {});
+  $("active").hidden = true;
+  $("setup").hidden = false;
+  $("fault").textContent = error;
+  consent.checked = false;
+  $("start").disabled = true;
+  mute.disabled = true;
+  status(error ? "Anruf unterbrochen" : "Anruf beendet", "Das Mikrofon ist ausgeschaltet.");
+  draw();
+}
+
+function receive(call, data) {
+  if (call !== current || call.ending) return;
+  if (data instanceof ArrayBuffer) {
+    if (data.byteLength && !(data.byteLength % 2)) playback(call, data);
+    return;
+  }
+  const msg = JSON.parse(data);
+  switch (msg.type) {
+    case "ready": {
+      clearTimeout(call.timeout);
+      call.rate = msg.sampleRate || 24000;
+      call.state = "listening";
+      call.ready = true;
+      $("mode").textContent = msg.allowWrites
+        ? "Testbuchungen können geändert werden."
+        : "Nur Auskunft · Testbuchungen bleiben unverändert.";
+      mute.disabled = false;
+      const start = performance.now();
+      call.clock = setInterval(() => {
+        const seconds = Math.floor((performance.now() - start) / 1000);
+        const pad = n => String(n).padStart(2, "0");
+        $("timer").textContent = pad(Math.floor(seconds / 60)) + ":" + pad(seconds % 60);
+      }, 500);
+      break;
+    }
+    case "state":
+      if (Object.hasOwn(labels, msg.state)) call.state = msg.state;
+      break;
+    case "transcript":
+    case "tool":
+      return append(msg);
+    case "clear":
+      clearAudio(call);
+      call.state = "listening";
+      break;
+    case "error":
+      return finish(call, msg.message || "Die Verbindung ist fehlgeschlagen.");
+    case "end":
+      // Let the last spoken sentence finish, even if the socket closes first.
+      call.ending = true;
+      call.stream.getTracks().forEach(track => track.stop());
+      mute.disabled = true;
+      if (!call.sources.size) finish(call);
+      return;
+  }
+  refresh(call);
+}
+
+function connect(call) {
+  const url = new URL("./api/live", location.href);
+  url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+  const socket = call.socket = new WebSocket(url);
+  socket.binaryType = "arraybuffer";
+  const failed = () => {
+    if (!call.ending) finish(call, "Verbindung verloren. Bitte lade die Seite neu und versuche es erneut.");
+  };
+  socket.onclose = socket.onerror = failed;
+  socket.onmessage = event => {
+    try { receive(call, event.data); }
+    catch { finish(call, "Die Antwort konnte nicht wiedergegeben werden."); }
+  };
+  call.timeout = setTimeout(failed, 30000);
+  call.capture.port.onmessage = ({ data }) => {
+    if (call !== current || !call.ready || call.ending || call.muted || socket.readyState !== WebSocket.OPEN) return;
+    if (socket.bufferedAmount > 64000) return failed();
+    const pcm = new DataView(new ArrayBuffer(data.length * 2));
+    for (let i = 0; i < data.length; i++) {
+      const value = Math.max(-32768, Math.min(32767, Math.round(data[i] * 32768)));
+      pcm.setInt16(i * 2, value, true);
+    }
+    socket.send(pcm.buffer);
+  };
+}
+
+async function start(event) {
+  event.preventDefault();
+  if (current || !consent.checked) return;
+  const call = current = { sources: new Set(), next: 0, rate: 24000, state: "connecting", muted: false };
+  $("fault").textContent = "";
+  $("setup").hidden = true;
+  $("active").hidden = false;
+  $("timer").textContent = "00:00";
+  $("mode").textContent = "Bitte erlaube den Mikrofonzugriff im Browser.";
+  transcript.replaceChildren();
+  transcript.hidden = true;
+  $("empty").hidden = false;
+  refresh(call);
+  draw();
+  const unavailable = () => finish(call, "Mikrofon nicht verfügbar. Bitte prüfe Gerät und Browserfreigabe.");
+  try {
+    const ctx = call.ctx = new AudioContext({ sampleRate: 16000 });
+    const permission = navigator.mediaDevices.getUserMedia({
+      audio: {channelCount: 1, echoCancellation: true, noiseSuppression: true},
+    }).then(stream => {
+      if (call !== current) return stream.getTracks().forEach(track => track.stop());
+      call.stream = stream;
+      stream.getAudioTracks()[0].onended = unavailable;
+    });
+    await Promise.all([permission, ctx.resume(), ctx.audioWorklet.addModule(new URL("./processor.js", import.meta.url))]);
+    if (call !== current) return;
+    const node = call.capture = new AudioWorkletNode(ctx, "spreeair-capture");
+    node.onprocessorerror = unavailable;
+    call.input = ctx.createAnalyser();
+    call.output = ctx.createAnalyser();
+    call.input.fftSize = call.output.fftSize = samples.length;
+    ctx.createMediaStreamSource(call.stream).connect(call.input).connect(node).connect(ctx.destination);
+    call.output.connect(ctx.destination);
+    $("mode").textContent = "Die Assistenz meldet sich gleich.";
+    connect(call);
+  } catch {
+    unavailable();
+  }
+}
+
+consent.onchange = () => { $("start").disabled = !consent.checked; };
+$("setup").onsubmit = start;
+$("hangup").onclick = () => finish(current);
+mute.onclick = () => {
+  current.muted = !current.muted;
+  current.stream.getAudioTracks()[0].enabled = !current.muted;
+  refresh(current);
+};
+window.addEventListener("pagehide", () => finish(current));
+window.addEventListener("keydown", event => { if (event.key === "Escape") finish(current); });
