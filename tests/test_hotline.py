@@ -139,6 +139,17 @@ class TestHotline(IsolatedAsyncioTestCase):
         self.partner.bestaetigen.assert_awaited_once_with("opaque", True, still_confirmed=ANY)
         assert "opaque" not in str(self.progress.await_args_list)
 
+    async def test_tool_removes_internal_references_but_keeps_passenger_voucher(self):
+        private = {"vorgangId": "V-1", "rueckrufId": "R-1"}
+        self.partner.bestaetigen.return_value = {
+            "status": "erfolg", "aktion": "bahn-gutschein",
+            "beleg": {**private, "gutscheinId": "B-2"},
+        }
+        result = await self.agent._invoke("bestaetigen", self.partner.bestaetigen)
+        assert json.loads(result)["beleg"] == {"gutscheinId": "B-2"}
+        for reference in private.values():
+            assert reference not in str(self.progress.await_args_list)
+
     async def test_follow_up_question_needs_a_new_confirmation(self):
         await self.offer()
         self.readback()
