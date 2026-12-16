@@ -1,0 +1,43 @@
+# Live SpreeAir hotline
+
+Open `/live/` under the configured public prefix. Sign in with the team code. The judge gives consent to the preview's voice processing and storage, clicks **Anrufen** and grants microphone permission. Use fictional passenger details only. Start in German or ask for English. A caller can interrupt, mute or hang up at any time.
+
+The first line under the waveform during a call shows whether changes are enabled. **Nur Auskunft** means the airline cannot be changed. A green check in the conversation appears only after the backend has evidence for the action it names. Check the team's airline record after the call. A callback records a request for a human to call later.
+
+## How it works
+
+The browser streams 20 ms frames of signed 16-bit mono audio at 16 kHz over a same-origin WebSocket. A [LiveKit Agents](https://docs.livekit.io/agents/) session connects custom audio endpoints to [Deepslate Opal](https://docs.deepslate.eu/livekit). Opal controls turn detection. The server paces 24 kHz audio and the browser clears queued audio when interrupted. No separate media server is required.
+
+The agent uses the team's partner API. It can read the strike rules, announcements, passenger record and available flights. Verification requires a matching first name, surname and year of birth. Ambiguity can require a city. The tools omit private identity fields from the response to the model.
+
+1. Prepare one rebooking, hotel, domestic train voucher or callback. A pending proposal holds the request and a snapshot of its conditions.
+2. Ask the caller. The backend checks for an uninterrupted question about that service, a new completed turn and a short affirmative final transcript. A question, silence or conditional answer does not qualify. If unclear, repeat the question and ask for “Ja, bitte” or “Yes, please”.
+3. Recheck the passenger, rules and availability before submitting. The proposal can be used once. Changes to the offer require new consent.
+4. Check the passenger record for a rebooking. Other services require a matching receipt. Missing evidence leaves the result unresolved. Do not retry an uncertain request. Check the Desk and arrange help.
+
+The transcript checks complement the model's interpretation. They cannot guarantee accurate speech recognition. Duplicate suppression is per call. After a disconnect, check the airline record before making another request.
+
+## Host the service
+
+Build a reviewed commit with `bash deploy/build-live.sh HEAD`. The container uses one worker on port 8080. Place it behind a trusted HTTPS proxy with WebSocket support and an idle timeout longer than the 270-second call limit. Forward Host, Origin, cookie and scheme. Strip only the public prefix and keep `/live/` in the upstream request. Disable direct ingress and request-body logging. Keep the offline simulator separately deployed.
+
+Supply the following settings at runtime through a secret manager or deployment configuration. Omit all airline and provider secrets from browser code, build arguments and source archives.
+
+| Variable | Value |
+| --- | --- |
+| `SPREEAIR_PUBLIC_HOST`, `SPREEAIR_PUBLIC_PATH` | Exact public hostname and the stripped prefix, for example `/demo/` |
+| `FORWARDED_ALLOW_IPS` | Only the trusted proxy addresses |
+| `SPREEAIR_CODE_SHA256` | Lowercase SHA-256 digest of a random team-only entry code without a trailing newline |
+| `SPREEAIR_KEY` | Airline team credential |
+| `DEEPSLATE_VENDOR_ID`, `DEEPSLATE_ORGANIZATION_ID`, `DEEPSLATE_API_KEY` | Deepslate credentials for the enabled organization |
+| `DEEPSLATE_MODEL`, `DEEPSLATE_HOSTED_VOICE_ID` | `opal-v3.0-preview` and the selected hosted voice |
+| `SPREEAIR_ALLOW_WRITES` | Defaults to read-only. Only `confirmed` enables consent-gated changes to competition data. |
+
+One call at a time. Login sessions expire after four hours or a restart. Preview calls consume credits and the provider retains conversations. Do not log transcripts, provider URLs containing credentials or raw tool payloads.
+
+## Before the jury
+
+- Run the offline suite from the README. With its Chromium setup, run `NODE_PATH="$PWD/.browser/node_modules" node tests/live.cjs`. The browser test uses a mock socket and synthetic microphone.
+- For a permitted metered check, leave writes off. Ask “Was ist heute am BER los?” and check that the latest operations notice is used. Ask about an alternative, interrupt and hang up. Check that the microphone stops.
+- Recheck current rules and announcements after each change. The adapter implements rule version `v1`. Unknown versions block changes until reviewed. Update eligibility and fixture tests for any new policy before enabling it.
+- For a judged call, verify the release and write setting, sign in again after a restart and leave the consent control for the caller. Use headphones in a noisy room. Keep the Desk open for observing outcomes only.

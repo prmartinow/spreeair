@@ -1,5 +1,9 @@
 # SpreeAir · Strike day at BER
 
+The [live competition hotline](docs/live.md) connects a browser call to LiveKit Agents, Deepslate Opal and the SpreeAir partner API. It supports rebooking, hotels, train vouchers and callbacks. Airline changes require explicit enablement and spoken confirmation.
+
+## Offline rehearsal
+
 Rehearse a passenger hotline call during a ground staff strike. Two travellers are stranded in Berlin after the cancellation of SP 112 to Munich on 16 December 2026. Speak or type as the passenger and watch **Airline record** to see whether a change actually went through.
 
 ## Run locally
@@ -37,7 +41,7 @@ Choose **Last seat taken**. Watch the record alongside the transcript.
 | Unresolved change | Further changes stay blocked. Say “Talk to a person” to open a case with the pending request. |
 | Service desk busy | The desk cannot open a case. The caller can still choose an alternative. |
 
-## Scope
+## Rehearsal scope
 
 All bookings, codes, receipts and cases are synthetic. Opening a case records a handoff summary without connecting a live operator. Calls live in memory and expire after 30 minutes of inactivity. Use demo data only.
 
