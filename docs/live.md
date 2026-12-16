@@ -69,5 +69,5 @@ Use one replica with one worker. Chat and voice share the configured conversatio
 
 - Run the offline suite from the README. With its Chromium setup, run `NODE_PATH="$PWD/.browser/node_modules" node tests/live.cjs`. The browser test checks chat without microphone access and voice with synthetic audio. Both use mock sockets.
 - For a permitted metered check, leave writes off. Ask “Was ist heute am BER los?” and check that the latest operations notice is used. Ask about an alternative, interrupt and hang up. Check that the microphone stops.
-- Recheck current rules and announcements after each change. The adapter implements rule versions `v1` and `v3`. Unknown versions block changes until reviewed. Update eligibility and fixture tests for any new policy before enabling it.
+- Recheck current rules and announcements after each change. The adapter implements rule versions `v1` and `v3`. Unknown versions block rebooking, hotels, train vouchers and lounge access until reviewed. Callbacks stay available as the fallback. Update eligibility and fixture tests for any new policy before enabling it.
 - For a judged call, verify the release and write setting, sign in again after a restart and leave the consent control for the caller. Use headphones in a noisy room. Keep the Desk open for observing outcomes only.
