@@ -63,12 +63,44 @@ async function exercise(browser, viewport) {
     await page.click("#start");
   };
   const language = value => page.selectOption("#language", value);
-  assert.equal(await page.inputValue("#language"), "de");
-  await language("en");
+  // Nothing may be clipped or pushed off screen in either language at this width.
+  const fits = async () => {
+    assert.deepEqual(await page.evaluate(() => {
+      const clipped = [];
+      if (document.documentElement.scrollWidth > innerWidth) clipped.push("page");
+      for (const id of ["language", "welcome", "consent", "start", "chat"]) {
+        const box = document.getElementById(id).getBoundingClientRect();
+        if (!box.width || box.left < 0 || box.right > innerWidth + 0.5) clipped.push(id);
+      }
+      for (const node of document.querySelectorAll("#start, #chat")) {
+        if (node.scrollWidth > node.clientWidth + 1) clipped.push(node.id + " label");
+      }
+      return clipped;
+    }), []);
+    if (process.env.LIVE_SCREENSHOTS) {
+      const lang = await page.locator("html").getAttribute("lang");
+      await page.screenshot({path: `.browser/live-${lang}-${viewport.width}.png`, fullPage: true});
+    }
+  };
+  // A fresh visit starts in English and names both languages before any interaction.
+  assert.equal(await page.inputValue("#language"), "en");
   assert.equal(await page.locator("html").getAttribute("lang"), "en");
   assert.equal(await page.textContent("h1"), "Rebooking hotline");
+  assert(await page.isVisible("#welcome"));
+  assert.equal(await page.textContent("#welcome"),
+    "I’m SpreeAir’s AI assistant. You can speak or type in English or German.");
   assert.match(await page.textContent("#privacy"), /processes and stores/);
   assert.equal(await page.getAttribute("#chatInput", "aria-label"), "Message");
+  await fits();
+  await language("de");
+  assert.equal(await page.textContent("h1"), "Umbuchungs-Hotline");
+  assert.match(await page.textContent("#welcome"), /auf Deutsch oder Englisch sprechen oder schreiben/);
+  await fits();
+  // An explicit German choice survives a reload. So does an explicit return to English.
+  await page.reload();
+  assert.equal(await page.inputValue("#language"), "de");
+  assert.equal(await page.locator("html").getAttribute("lang"), "de");
+  await language("en");
   await page.reload();
   assert.equal(await page.inputValue("#language"), "en");
   await language("de");
@@ -79,7 +111,7 @@ async function exercise(browser, viewport) {
   await start();
   await wait(() => calls.length === 1);
   const first = calls[0];
-  assert.equal(first.ws.url(), root.replace("http:", "ws:") + "api/live");
+  assert.equal(first.ws.url(), root.replace("http:", "ws:") + "api/live/de");
   await page.waitForTimeout(150);
   assert.equal(first.frames.length, 0);
   send({type: "ready", sampleRate: 22050, allowWrites: false});
@@ -221,7 +253,7 @@ async function exercise(browser, viewport) {
   await page.click("#chat");
   await wait(() => calls.length === 4);
   const chat = calls.at(-1);
-  assert.equal(chat.ws.url(), root.replace("http:", "ws:") + "api/chat");
+  assert.equal(chat.ws.url(), root.replace("http:", "ws:") + "api/chat/de");
   assert(await page.isDisabled("#chatInput"));
   assert(await page.isHidden("#mute"));
   send({type:"ready", allowWrites:true});
@@ -279,11 +311,68 @@ async function exercise(browser, viewport) {
   console.log("Live call passed: consent, synthetic audio, mute, transcript, verified outcomes, interruption, hangup and errors");
 }
 
+// English is the default even when the browser refuses storage. Switching language
+// is interface only: it keeps the draft and the session and sends nothing.
+async function englishWithoutStorage(browser) {
+  const page = await browser.newPage({viewport: {width: 420, height: 800}});
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  page.on("pageerror", e => errors.push(e.message));
+  const root = "http://127.0.0.1:" + server.address().port + "/demo/";
+  const calls = [];
+  await page.routeWebSocket("**", ws => {
+    const call = {ws, frames: [], closed: false};
+    calls.push(call);
+    ws.onMessage(packet => call.frames.push(packet));
+    ws.onClose(() => { call.closed = true; });
+  });
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "localStorage", {
+      get() { throw new DOMException("Storage is disabled", "SecurityError"); },
+    });
+  });
+  await page.goto(root + "live");
+  assert.equal(await page.inputValue("#language"), "en");
+  assert.equal(await page.locator("html").getAttribute("lang"), "en");
+  assert.match(await page.textContent("#welcome"), /English or German/);
+  await page.selectOption("#language", "de");
+  assert.equal(await page.textContent("h1"), "Umbuchungs-Hotline");
+  await page.reload();
+  assert.equal(await page.inputValue("#language"), "en");
+
+  await page.check("#consent");
+  await page.click("#chat");
+  for (let n = 0; n < 120 && !calls.length; n++) await page.waitForTimeout(25);
+  const chat = calls[0];
+  assert.equal(chat.ws.url(), root.replace("http:", "ws:") + "api/chat/en");
+  chat.ws.send(JSON.stringify({type: "ready", allowWrites: true}));
+  const welcome = "I’m SpreeAir’s AI assistant. You can type in English or German. How can I help?";
+  chat.ws.send(JSON.stringify({type: "transcript", role: "assistant", text: welcome}));
+  await page.getByText(welcome, {exact: true}).waitFor();
+  await page.waitForSelector("#chatInput:enabled");
+  await page.fill("#chatInput", "Yes, please");
+  await page.selectOption("#language", "de");
+  assert.equal(await page.inputValue("#chatInput"), "Yes, please");
+  assert.equal(await page.textContent("#status"), "Chat aktiv");
+  assert(await page.isVisible("#language"));
+  await page.getByText(welcome, {exact: true}).waitFor();
+  await page.selectOption("#language", "en");
+  await page.waitForTimeout(100);
+  assert.equal(chat.frames.length, 0);
+  assert(!chat.closed);
+  assert.equal(calls.length, 1);
+  await page.close();
+  assert.deepEqual(errors, []);
+  console.log("English default without storage passed: greeting route, draft and session kept");
+}
+
 (async () => {
   const browser = await chromium.launch();
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   try {
-    for (const viewport of [{width:1280, height:840}, {width:360, height:780}]) {
+    await englishWithoutStorage(browser);
+    for (const viewport of [{width:1280, height:840}, {width:420, height:800},
+                            {width:360, height:780}, {width:320, height:700}]) {
       console.log("Checking both languages at", viewport.width, "px");
       await exercise(browser, viewport);
     }

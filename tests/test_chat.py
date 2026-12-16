@@ -178,6 +178,13 @@ def test_chat_round_trip_with_public_lookup(monkeypatch, airline):
         with http.websocket_connect(url, headers=headers) as ws:
             ready = ws.receive_json()
             assert ready["type"] == "ready" and not ready["allowWrites"]
+            # The opening line names both languages before the guest has typed anything.
+            welcome = ws.receive_json()
+            while welcome["type"] == "state":
+                welcome = ws.receive_json()
+            assert welcome == {"type": "transcript", "role": "assistant",
+                               "text": hotline.WELCOMES["en"]}
+            assert "English or German" in welcome["text"]
             with http.websocket_connect("wss://hotline.example/live/api/live", headers=headers) as other:
                 assert other.receive_json()["type"] == "error"
             ws.send_json({"text": "Lage?", "replyTo": ""})

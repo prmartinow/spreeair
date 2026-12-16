@@ -9,6 +9,7 @@ nav #language {margin-left:20px}
 .airport {margin-left:auto; font:700 14px var(--mono); letter-spacing:1.6px}
 .airport svg {width:23px; height:23px}
 .demo {font-size:14px; color:#52686f; margin-bottom:5px}
+#welcome {font-size:15px; color:#485f6c; margin-top:8px; max-width:52ch; text-wrap:pretty}
 .desk {display:grid; grid-template-columns:1.06fr 1fr; gap:22px}
 .desk section {min-width:0; display:flex; flex-direction:column}
 .phone {min-height:clamp(480px, 100dvh - 300px, 660px)}
@@ -69,6 +70,7 @@ nav #language {margin-left:20px}
   .intro {display:block; margin:19px 0 14px}
   h1 {font-size:clamp(26px, 7.7vw, 34px); letter-spacing:-1.3px; margin:5px 0}
   .demo {font-size:13px}
+  #welcome {font-size:14px; margin:6px 0 8px}
   .phone {min-height:0}
   .stage, .panel, .conversation .row {padding:17px}
   .stage h2 {font-size:15px}

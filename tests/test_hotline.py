@@ -61,6 +61,36 @@ class TestHotline(IsolatedAsyncioTestCase):
         assert self.session.llm.capabilities.audio_output
         assert self.session.llm.capabilities.turn_detection
 
+    async def test_opening_language_follows_the_selection_and_defaults_to_english(self):
+        assert hotline.GREETING == hotline.GREETINGS["en"]
+        for text in (*hotline.GREETINGS.values(), *hotline.WELCOMES.values()):
+            assert ("English" in text and "German" in text) or ("Deutsch" in text and "Englisch" in text)
+        english = self.session.llm._opts.system_prompt
+        assert hotline.LANGUAGE_RULES["en"] in english and hotline.LANGUAGE_RULES["de"] not in english
+        assert not self.agent.welcome
+
+        self.speak.reset_mock()
+        session, agent = hotline.create_session(language="de")
+        self.addAsyncCleanup(agent.aclose)
+        self.addAsyncCleanup(session.aclose)
+        german = session.llm._opts.system_prompt
+        assert hotline.LANGUAGE_RULES["de"] in german and hotline.LANGUAGE_RULES["en"] not in german
+        # Only the opening language differs. Consent and booking rules stay identical.
+        assert german.replace(hotline.LANGUAGE_RULES["de"], "") == english.replace(
+            hotline.LANGUAGE_RULES["en"], "")
+        await session.start(agent=agent, record=False)
+        async with asyncio.timeout(2):
+            while not self.speak.await_count:
+                await asyncio.sleep(0.01)
+        self.speak.assert_awaited_once_with(hotline.GREETINGS["de"], True, False)
+
+        for language, expected in (("en", "en"), ("de", "de"), ("fr", "en"), ("", "en")):
+            session, agent = hotline.create_session(text_only=True, language=language)
+            assert agent.welcome == hotline.WELCOMES[expected]
+            assert hotline.LANGUAGE_RULES[expected] in session.llm._opts.system_prompt
+            await agent.aclose()
+            await session.aclose()
+
     async def test_missing_config_and_read_only_default(self):
         del self.config["DEEPSLATE_VENDOR_ID"]
         with pytest.raises(ValueError, match="DEEPSLATE_VENDOR_ID"):

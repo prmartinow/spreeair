@@ -27,9 +27,23 @@ from .consent import asks_about, clear_consent
 from .partner import BookingCoordinator, Partner
 
 
-GREETING = (
-    "Guten Tag, hier ist die KI-Assistentin von SpreeAir. Wie kann ich helfen?"
-)
+# A fresh visit starts in English. Each opening names both languages, so nobody needs
+# an extra turn to learn that the other one is available.
+GREETINGS = {
+    "en": "Hello, I’m SpreeAir’s AI assistant. You can speak English or German. How can I help?",
+    "de": "Guten Tag, ich bin die KI-Assistentin von SpreeAir. Sie können Deutsch oder Englisch "
+          "sprechen. Wie kann ich helfen?",
+}
+WELCOMES = {
+    "en": "I’m SpreeAir’s AI assistant. You can type in English or German. How can I help?",
+    "de": "Ich bin die KI-Assistentin von SpreeAir. Sie können auf Deutsch oder Englisch "
+          "schreiben. Wie kann ich helfen?",
+}
+GREETING = GREETINGS["en"]
+LANGUAGE_RULES = {
+    "de": "Deutsch, bei englischer Ansprache oder auf Wunsch Englisch und dabei bleiben.",
+    "en": "Englisch, bei deutscher Ansprache oder auf Wunsch Deutsch und dabei bleiben.",
+}
 
 INSTRUCTIONS = """
 Du bist die KI-Assistentin der SpreeAir-Hotline am Streiktag am BER. Die Begrüßung erfolgt automatisch.
@@ -171,9 +185,13 @@ _LABELS = {
 
 
 class Hotline(Agent):
-    def __init__(self, partner: Partner, model: RealtimeModel, on_tool: ToolCallback | None):
+    def __init__(self, partner: Partner, model: RealtimeModel, on_tool: ToolCallback | None,
+                 language: str = "en"):
         self._chat = not model.capabilities.audio_output
-        super().__init__(instructions=_instructions(self._chat))
+        self._language = _language(language)
+        # The browser shows this opening line in chat. Voice calls speak GREETINGS instead.
+        self.welcome = WELCOMES[self._language] if self._chat else ""
+        super().__init__(instructions=_instructions(self._chat, self._language))
         self._partner = partner
         partner.on_processing = self._processing
         self._english_offer = self._english_notice = False
@@ -197,7 +215,7 @@ class Hotline(Agent):
         self.session.on("user_state_changed", self._turn)
         self.session.on("user_input_transcribed", self._transcript)
         realtime = cast(DeepslateRealtimeSession, self.realtime_llm_session)
-        await realtime.speak_direct(GREETING)
+        await realtime.speak_direct(GREETINGS[self._language])
 
     def set_deadline(self, deadline: float) -> None:
         self._partner.deadline = deadline
@@ -493,13 +511,21 @@ def _required(name: str) -> str:
     return value
 
 
-def _instructions(text_only: bool) -> str:
-    return INSTRUCTIONS + "\n\n" + CHAT_INSTRUCTIONS if text_only else INSTRUCTIONS
+def _language(value: str) -> str:
+    # Only the interface picker reaches this point. Anything unexpected means English.
+    return "de" if value == "de" else "en"
+
+
+def _instructions(text_only: bool, language: str = "en") -> str:
+    text = INSTRUCTIONS + "\n\n" + CHAT_INSTRUCTIONS if text_only else INSTRUCTIONS
+    # The opening language follows the caller's selection. The caller can still switch.
+    return text.replace(LANGUAGE_RULES["de"], LANGUAGE_RULES[_language(language)], 1)
 
 
 def create_session(
     *, allow_writes: bool = False, on_tool: ToolCallback | None = None,
     coordinator: BookingCoordinator | None = None, text_only: bool = False,
+    language: str = "en",
 ) -> tuple[AgentSession, Hotline]:
     """Build a fresh session. The caller attaches audio I/O and starts LiveKit."""
     key = _required("SPREEAIR_KEY")
@@ -511,7 +537,7 @@ def create_session(
         organization_id=_required("DEEPSLATE_ORGANIZATION_ID"),
         api_key=_required("DEEPSLATE_API_KEY"),
         model=os.environ.get("DEEPSLATE_MODEL", "").strip() or "opal-v3.0-preview",
-        system_prompt=_instructions(text_only),
+        system_prompt=_instructions(text_only, language),
         tts_config=tts,
         experiments={
             "tool-keepalive:1": True,
@@ -527,4 +553,4 @@ def create_session(
         turn_handling={"interruption": {"enabled": True, "resume_false_interruption": False}},
     )
     partner = Partner(key, allow_writes=allow_writes, coordinator=coordinator)
-    return session, Hotline(partner, model, on_tool)
+    return session, Hotline(partner, model, on_tool, language)
