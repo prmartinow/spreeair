@@ -283,8 +283,17 @@ def test_chat_resumes_paused_name_search_before_selecting_a_passenger(monkeypatc
             assert searches == ["Müller", "Mueller", "Mueller"]
 
 
-@pytest.mark.parametrize("delay", [11, 40])
-def test_pending_booking_through_chat_with_one_submission(monkeypatch, airline, delay):
+@pytest.mark.parametrize("case", ["flight", "rail", "timeout", "wrong"])
+@pytest.mark.parametrize("language", ["en", "de"])
+@pytest.mark.parametrize("mode", ["chat", "live"])
+def test_pending_booking(monkeypatch, airline, case, language, mode):
+    voice = mode == "live"
+    de = language == "de"
+    rail = case == "rail"
+    success = case in ("rail", "flight")
+    action = "bahn-gutschein" if rail else "umbuchung"
+    monkeypatch.setenv("DEEPSLATE_HOSTED_VOICE_ID", "fixture")
+    notices = []
     from datetime import date
     import httpx
     from starlette.testclient import TestClient
@@ -308,11 +317,14 @@ def test_pending_booking_through_chat_with_one_submission(monkeypatch, airline, 
         if posts:
             assert request.method == "GET" and path == "passagiere/P-1"
             reads.append(clock())
-            if clock() >= delay:
-                person.update(status="UMGEBUCHT", aktuellerFlug="SPR 23")
+            if clock() >= 11 and case != "timeout":
+                if rail:
+                    person.update(status="BAHN", gutscheinId="B-21")
+                else:
+                    person.update(status="UMGEBUCHT", aktuellerFlug="SPR 99" if case == "wrong" else "SPR 23")
         return httpx.Response(200, json={
             "passagiere": {"treffer": [person]}, "passagiere/P-1": person,
-            "fluege/F-23": flight, "regeln": {"version": "v1", "regeln": ["Gleiches Ziel"]},
+            "fluege": {"fluege": [flight]}, "fluege/F-23": flight, "regeln": {"version": "v1", "regeln": ["Gleiches Ziel"]},
             "lage": {"meldungen": []},
         }[path])
 
@@ -334,8 +346,9 @@ def test_pending_booking_through_chat_with_one_submission(monkeypatch, airline, 
     turns = [
         ("Kim Müller", "suche", {"vorname": "Kim", "nachname": "Müller"}),
         ("1971", "verifiziere", {"geburtsjahr": 1971}),
-        ("Please rebook me", "vorbereiten", {"aktion": "umbuchung", "flug_id": "F-23"}),
-        ("Yes, please", "bestaetigen", {"bestaetigt": True}),
+        (("Bahn bitte" if de else "Train please") if rail else ("SPR 23 bitte" if de else "SPR 23 please"),
+         "vorbereiten", {"aktion": action, "flug_id": "" if rail else "F-23"}),
+        (("Ja" if rail else "Ja, bitte.") if de else "Yes, please.", "bestaetigen", {"bestaetigt": True}),
     ]
 
     async def question(_, text, trigger):
@@ -347,15 +360,49 @@ def test_pending_booking_through_chat_with_one_submission(monkeypatch, airline, 
         await rt.on_tool_call(str(turn), tool, args, turn)
         await rt.on_response_end(turn)
 
+    async def microphone(_, audio, rate, channels):
+        rt = agents[0].realtime_llm_session
+        index = len(results)
+        text = turns[index][0]
+        await rt.on_vad_state_event("SPEECH_STARTING", "SPEECH", 0, index)
+        await rt.on_user_transcription(text, language, index)
+        await rt.on_vad_state_event("SPEECH_ENDING", "SILENCE", 20, index)
+        await asyncio.sleep(0)
+        await question(None, text, None)
+
+    async def direct(_, text, *args):
+        if text != hotline.GREETING:
+            notices.append((text, len(reads)))
+
     async def result(_, call_id, body):
         results.append(json.loads(body))
         turn = int(call_id) + 1
         rt = agents[0].realtime_llm_session
         await rt.on_response_begin(turn)
-        line = results[-1]["frage_en"] if turn == 6 else "Test response"
+        # Script the provider, leaving consent, polling and browser events to the real hotline.
+        response = results[-1]
+        if turn == 6:
+            line = response["frage" if de else "frage_en"]
+        elif turn == 8 and response["status"] == "erfolg":
+            receipt = response["beleg"]
+            if rail:
+                line = ("Bahn-Gutschein " if de else "Train voucher ") + receipt["gutscheinId"]
+            else:
+                line = ("Umgebucht auf " if de else "Rebooked on ") + receipt["flugNr"]
+        elif turn == 8:
+            assert response.get("in_bearbeitung") and "Rückruf" in response["hinweis"]
+            line = ("Noch unbestätigt. Ich kann eine Prüfung per Rückruf anbieten." if de
+                    else "Still unconfirmed. I can arrange a callback for human review.")
+        else:
+            line = response["status"]
         await rt.on_text_fragment(line, turn)
+        if voice:
+            await rt.on_audio_chunk(bytes(960), 24000, 1, line, turn)
+            await rt.on_model_speech_progress(turn, line, 960, True)
         await rt.on_response_end(turn)
 
+    monkeypatch.setattr(DeepslateSession, "send_audio", microphone)
+    monkeypatch.setattr(DeepslateSession, "send_direct_speech", direct)
     monkeypatch.setattr(DeepslateSession, "send_text", question)
     monkeypatch.setattr(DeepslateSession, "send_tool_response", result)
     origin = "https://hotline.example"
@@ -365,31 +412,54 @@ def test_pending_booking_through_chat_with_one_submission(monkeypatch, airline, 
     monkeypatch.setenv("SPREEAIR_CODE_SHA256", hashlib.sha256(code.encode()).hexdigest())
     with TestClient(make_app(bridge, factory, writable=True), base_url=origin, follow_redirects=False) as http:
         assert http.post("/live/login", headers=headers, data={"code": code}).status_code == 303
-        with http.websocket_connect("wss://hotline.example/live/api/chat", headers=headers) as ws:
+        with http.websocket_connect("wss://hotline.example/live/api/" + mode, headers=headers) as ws:
             assert ws.receive_json()["allowWrites"]
             reply = ""
+            spoken = []
             for text, _, _ in turns:
-                ws.send_json({"text": text, "replyTo": reply})
+                if voice:
+                    ws.send_bytes(bytes(640))
+                else:
+                    ws.send_json({"text": text, "replyTo": reply})
                 events = []
                 for _ in range(25):
-                    event = ws.receive_json()
+                    frame = ws.receive()
+                    if "bytes" in frame:
+                        continue
+                    event = json.loads(frame["text"])
                     events.append(event)
                     if event.get("role") == "assistant" and event.get("id"):
+                        spoken.append(event["text"])
                         reply = event["id"]
                         break
                 assert event.get("id")
-            assert posts == ["umbuchung"] and reads == list(range(0, min(delay + 3, 25), 3))
+            assert posts == [action]
+            assert reads == list(range(0, 25 if case == "timeout" else 13, 3))
             assert "V-9" not in str(events) + str(results) and "P-1" not in str(events)
-            assert [e["text"] for e in events if e.get("interim")] == [
-                "Your booking is being processed. One moment, please."
-            ]
+            assert len(spoken) == 4 and sum("?" in line for line in spoken) == 1
+            assert spoken[2] == results[2]["frage" if de else "frage_en"]
+            if success:
+                assert ("B-21" if rail else "SPR 23") in spoken[3]
+            else:
+                assert ("Rückruf" if de else "human review") in spoken[3]
+            expected = ("Die Buchung wird gerade bearbeitet, einen Moment bitte." if de
+                        else "Your booking is being processed. One moment, please.")
             feed = [e for e in events if e["type"] == "tool"]
-            final = "success" if delay == 11 else "unconfirmed"
+            final = "success" if success else "unconfirmed"
             assert [e["status"] for e in feed] == ["started", "processing", final]
-            notice = next(i for i, e in enumerate(events) if e.get("interim"))
-            assert events.index(feed[1]) < notice < events.index(feed[2])
-            if delay == 11:
-                assert feed[-1]["outcome"] == "umbuchung"
-                assert results[-1]["beleg"]["flugNr"] == "SPR 23"
+            if voice:
+                assert notices == [(expected, 0)] and not any(e.get("interim") for e in events)
+            else:
+                assert [e["text"] for e in events if e.get("interim")] == [expected]
+                notice = next(i for i, e in enumerate(events) if e.get("interim"))
+                assert events.index(feed[1]) < notice < events.index(feed[2])
+            if success:
+                assert feed[-1]["outcome"] == action
+                if rail:
+                    assert results[-1]["beleg"] == {"gutscheinId": "B-21"}
+                else:
+                    assert results[-1]["beleg"]["flugNr"] == "SPR 23"
             else:
                 assert "outcome" not in feed[-1] and "Rückruf" in results[-1]["hinweis"]
+                assert "beleg" not in results[-1]
+            print(mode, language, case, spoken[2], turns[-1][0], expected, posts, reads, final, spoken[3])
