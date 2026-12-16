@@ -46,7 +46,9 @@ def _length_error(request, limit):
 
 
 class _Gate:
-    def __init__(self, host, digest, public_path):
+    def __init__(self, host, digest, public_path, *, mount="", template=LOGIN):
+        self.mount = mount
+        self.template = template
         self.host = host
         self.digest = digest
         self.public_path = public_path
@@ -59,7 +61,7 @@ class _Gate:
     def _prompt(self, message="", status=200):
         # Only fixed messages appear here. The entry code is never reflected.
         return HTMLResponse(
-            LOGIN.replace("{{path}}", self.public_path).replace("<!--message-->", message),
+            self.template.replace("{{path}}", self.public_path).replace("<!--message-->", message),
             status_code=status,
             headers={
                 "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; "
@@ -115,13 +117,13 @@ class _Gate:
         origins = request.headers.getlist("origin")
         if (origins or request.method == "POST") and origins != [f"https://{self.host}"]:
             return Response(status_code=403)
-        if path == "/login":
+        if path == self.mount + "/login":
             return await self.login(request)
 
         token = request.cookies.get(self.cookie)
         if self.sessions.get(token, 0) <= monotonic():
             self.sessions.pop(token, None)
-            if path == "/" and request.method in {"GET", "HEAD"}:
+            if path == self.mount + "/" and request.method in {"GET", "HEAD"}:
                 return self._prompt()
             return JSONResponse({"detail": "Enter the demo code again."}, status_code=401)
 
@@ -134,9 +136,7 @@ class _Gate:
         return await call_next(request)
 
 
-def create_app():
-    from .app import create_app as simulator
-
+def configured_gate(*, mount="", template=LOGIN):
     host = os.environ.get("SPREEAIR_PUBLIC_HOST", "")
     digest = os.environ.get("SPREEAIR_CODE_SHA256", "")
     label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
@@ -147,8 +147,16 @@ def create_app():
     path = os.environ.get("SPREEAIR_PUBLIC_PATH", "/")
     if path != "/" and not re.fullmatch(r"/[A-Za-z0-9][A-Za-z0-9_-]{0,62}/", path):
         raise RuntimeError("Set SPREEAIR_PUBLIC_PATH to / or a single segment such as /demo/")
-    app = simulator(gate=_Gate(host, bytes.fromhex(digest), path))
-    if path != "/":
+    return _Gate(host, bytes.fromhex(digest), path + mount.lstrip("/") + ("/" if mount else ""),
+                 mount=mount, template=template)
+
+
+def create_app():
+    from .app import create_app as simulator
+
+    gate = configured_gate()
+    app = simulator(gate=gate)
+    if gate.public_path != "/":
         # The proxy already stripped the prefix. Never redirect into another app.
         app.router.redirect_slashes = False
     return app
