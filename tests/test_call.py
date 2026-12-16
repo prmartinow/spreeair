@@ -1,0 +1,138 @@
+"""Rehearse callers against the dialogue and the simulated airline together."""
+
+import pytest
+
+from spreeair.airline import Airline
+from spreeair.call import Call, StaleTurn
+
+
+def review(scenario="standard", *, direct=True):
+    call = Call(Airline(scenario), direct=direct)
+    state = call.turn("four eight two six", version=0)
+    assert state["phase"] == "review"
+    return call, state
+
+
+def respond(call, state, phrase):
+    return call.turn(phrase, version=state["version"], decision=state["decision"])
+
+
+def test_same_sports_topic_can_be_a_detour_or_a_constraint():
+    call, offer = review()
+    aside = respond(call, offer, "How did Bayern Munich play yesterday?")
+    assert aside["offer"] == offer["offer"]
+    assert "SP 204" in aside["reply"]
+    update = respond(call, aside, "I need to get to the Bayern match by six.")
+    assert update["deadline"] == "18:00"
+    assert update["offer"]["kind"] == "rail"
+    assert update["booking"]["attempts"] == 0
+
+
+def test_earliest_arrival_can_meet_by_but_not_before():
+    call, state = review()
+    exact = respond(call, state, "I need to arrive by 19:40")
+    assert exact["offer"]["id"] == "SP204"
+    assert respond(call, exact, "Before 19:40")["offer"]["kind"] == "rail"
+
+
+def test_conditional_yes_and_correction_do_not_grant_consent():
+    call, state = review()
+    aside = respond(call, state, "Yes, but will my bag make it?")
+    assert "bag" in aside["reply"].lower()
+    assert aside["offer"] == state["offer"]
+    assert aside["decision"] != state["decision"]
+    correction = respond(call, aside, "Actually there are three of us.")
+    assert not correction["offer"] and not correction["decision"]
+    assert correction["booking"]["attempts"] == 0
+
+
+def test_changed_reference_takes_priority_over_new_deadline():
+    call, state = review()
+    changed = respond(call, state, "My code is 4825 and I have to be home by eight.")
+    assert changed["booking"]["status"] == "unverified"
+    assert not changed["offer"] and not changed["decision"]
+
+
+@pytest.mark.parametrize("phrase", [
+    "yes", "confirm", "mm-hmm", "confirm flight?", "confirm flight…", "don't confirm flight",
+    "confirm flight but only if it's free", "confirm voucher", "leave my booking alone",
+])
+def test_unqualified_consent_must_match_offer_kind(phrase):
+    call, state = review()
+    assert respond(call, state, phrase)["booking"]["attempts"] == 0
+
+
+def test_untrusted_channel_cannot_authorize_booking():
+    call, state = review(direct=False)
+    assert not state["decision"]
+    assert respond(call, state, "confirm flight")["booking"]["attempts"] == 0
+
+
+def test_revised_offer_invalidates_both_version_and_approval():
+    call, first = review()
+    second = respond(call, first, "Later flight")
+    assert second["offer"]["id"] == "SP318"
+    with pytest.raises(StaleTurn):
+        respond(call, first, "confirm flight")
+    assert call.data() == second
+    for invalid in [first["decision"], ""]:
+        second = call.turn("confirm flight", version=second["version"], decision=invalid)
+        assert second["booking"]["attempts"] == 0
+    done = respond(call, second, "confirm flight")
+    assert done["booking"]["selected"] == "SP318"
+    with pytest.raises(StaleTurn):
+        respond(call, second, "confirm flight")
+    assert respond(call, done, "confirm flight")["booking"]["writes"] == 1
+
+
+@pytest.mark.parametrize("scenario", ["standard", "reply_lost"])
+def test_verify_the_receipt_even_if_the_reply_was_lost(scenario):
+    call, state = review(scenario)
+    done = respond(call, state, "confirm flight")
+    assert done["phase"] == "complete"
+    assert done["booking"]["selected"] == "SP204"
+    assert done["booking"]["attempts"] == done["booking"]["writes"] == 1
+    assert "TK-204" in done["reply"]
+
+
+def test_rail_only_gives_redemption_instructions():
+    call, state = review("rail_only")
+    done = respond(call, state, "confirm voucher")
+    assert done["booking"]["selected"] == "RAIL"
+    assert "RV-4826" in done["reply"] and "ticket desk" in done["reply"]
+
+
+def test_seat_conflict_requires_new_approval():
+    call, first = review("seat_lost")
+    next_offer = respond(call, first, "confirm flight")
+    assert next_offer["booking"]["writes"] == 0
+    assert next_offer["offer"]["id"] == "SP318"
+    assert next_offer["decision"] != first["decision"]
+    done = respond(call, next_offer, "confirm flight")
+    assert done["booking"]["writes"] == 1
+
+
+def test_pending_booking_blocks_substitute_and_informs_case():
+    call, state = review("pending")
+    state = respond(call, state, "confirm flight")
+    for phrase in ("check status", "train voucher", "confirm voucher"):
+        state = respond(call, state, phrase)
+        assert state["phase"] == "waiting"
+        assert state["booking"]["attempts"] == 1
+    case = respond(call, state, "talk to a person")["booking"]
+    assert case["case_id"] and "SP 204" in case["summary"]
+    assert "unknown" in case["summary"]
+
+
+@pytest.mark.parametrize("phrase", ["Your staff are on strike", "No, I don’t want a person"])
+def test_mentioning_staff_does_not_request_a_case(phrase):
+    call, state = review()
+    assert not respond(call, state, phrase)["booking"]["case_id"]
+
+
+def test_failed_handoff_returns_to_open_choice():
+    call, state = review("desk_busy")
+    failed = respond(call, state, "Talk to a person")
+    assert not failed["booking"]["case_id"]
+    assert failed["phase"] == "review" and failed["offer"] == state["offer"]
+    assert respond(call, failed, "train voucher")["offer"]["kind"] == "rail"
