@@ -99,7 +99,7 @@ class TestPartner(IsolatedAsyncioTestCase):
     async def test_no_personal_data_before_unambiguous_identity(self):
         self.people["P-2"] = {**self.person, "id": "P-2", "wohnort": "Bremen"}
         assert (await self.api.suche("Müller"))["status"] == "name_noetig"
-        assert (await self.api.suche("Meier", "Klara"))["status"] == "fehler"
+        assert (await self.api.suche("Meier", "Klara"))["status"] == "name_pruefen"
         result = await self.api.suche("Müller", "Klara")
         assert "Leipzig" not in str(result) and "P-1" not in str(result)
         assert (await self.api.verifiziere(1900))["status"] == "fehler"

@@ -4,10 +4,11 @@ import asyncio
 from collections import defaultdict
 from collections.abc import Callable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from functools import wraps
+from math import ceil
 import re
 import secrets
 from time import monotonic
@@ -42,6 +43,10 @@ class _Stop(Exception):
     """Only raise with a safe message for the caller."""
 
 
+class _Busy(_Stop):
+    """An incomplete read is not a negative match."""
+
+
 def _tool(method):
     @wraps(method)
     async def run(self, *args, **kwargs):
@@ -49,6 +54,9 @@ def _tool(method):
         async with self._lock:
             try:
                 return await method(self, *args, **kwargs)
+            except _Busy as exc:
+                status = "pruefung_pausiert" if method.__name__ == "verifiziere" else "fehler"
+                return _reply(str(exc), status)
             except _Stop as exc:
                 return _reply(str(exc), "fehler")
             except httpx.HTTPError:
@@ -81,6 +89,39 @@ def _alternate_spelling(value: str) -> str:
         return target.capitalize() if source[0].isupper() else target
 
     return re.sub("|".join(pairs), replace, value, flags=re.IGNORECASE)
+
+
+@dataclass
+class _Search:
+    key: tuple[str, str]
+    stage: int = 0
+    checked: set[tuple[str, str]] = field(default_factory=set)
+    matches: dict[str, tuple[str, str]] = field(default_factory=dict)
+
+
+def _restore_umlaut(value: str) -> str:
+    # Do not generate combinations of guessed vowels in longer names.
+    if _alternate_spelling(value) != value or len(re.findall("[aou]", value, re.I)) != 1:
+        return value
+    return value.translate(str.maketrans("aouAOU", "äöüÄÖÜ"))
+
+
+def _spellings(surname: str, given: str):
+    """Check all exact/transliterated IDs before trying a missing umlaut on a miss."""
+    def variants(value):
+        return dict.fromkeys((value, _alternate_spelling(value)))
+
+    def group(last, first):
+        return [(s, f) for s in variants(last) for f in variants(first)]
+
+    original = group(surname, given)
+    yield original
+    # Only after a complete miss. Either field can keep its literal spelling.
+    # At most three spellings per field, including the original supplied name.
+    last, first = _restore_umlaut(surname), _restore_umlaut(given)
+    alternatives = dict.fromkeys(group(last, first) + group(last, given) + group(surname, first))
+    if other := [pair for pair in alternatives if pair not in original]:
+        yield other
 
 
 def _identifier(value: str) -> str:
@@ -161,6 +202,8 @@ class Partner:
         self._today = today
         self._lock = asyncio.Lock()
         self._retry_after = 0.0
+        self._paused_search: _Search | None = None
+        self._needs_city = False
         self._candidates: dict[str, tuple[str, str]] = {}
         self._person: dict | None = None
         self._pending: tuple[str, _Proposal] | None = None
@@ -176,11 +219,12 @@ class Partner:
         return f"SpreeAir ist ausgelastet. Mindestens {seconds} Sekunden warten. Nicht automatisch wiederholen."
 
     async def _fetch(self, path: str, **params) -> tuple[dict, httpx.Headers]:
-        if monotonic() < self._retry_after:
-            raise _Stop("SpreeAir ist noch ausgelastet. Bitte warten, nicht erneut senden.")
+        remaining = ceil(self._retry_after - monotonic())
+        if remaining > 0:
+            raise _Busy(f"SpreeAir ist ausgelastet. Noch {remaining} Sekunden warten. Nicht erneut senden.")
         response = await self._client.get(path, params=params)
         if response.status_code == 429:
-            raise _Stop(self._backoff(response))
+            raise _Busy(self._backoff(response))
         if response.status_code == 404:
             raise _Stop("Kein passender Eintrag. Bitte Angaben prüfen und neu suchen.")
         data = _json(response)
@@ -221,38 +265,59 @@ class Partner:
     async def suche(self, nachname: str, vorname: str = "") -> dict:
         self._person = self._pending = None
         self._candidates.clear()
-        if not nachname.strip() or not vorname.strip():
-            return _reply("Bitte Vor- und Nachnamen erfragen und erneut suchen.", "name_noetig")
-        surname = normalize("NFC", nachname.strip())
-        given_name = normalize("NFC", vorname.strip())
-        # Exact-match backends may store Müller and Mueller under separate IDs.
-        # Publish no candidates until every spelling has been checked successfully.
-        spellings = [
-            (last, first)
-            for last in dict.fromkeys((surname, _alternate_spelling(surname)))
-            for first in dict.fromkeys((given_name, _alternate_spelling(given_name)))
-        ]
-        allowed = {(_name(last), _name(first)) for last, first in spellings}
-        candidates = {}
-        for last, first in spellings:
-            data = await self._get("passagiere", nachname=last, vorname=first)
-            for row in _items(data, "treffer"):
-                recorded = (_name(row["nachname"]), _name(row["vorname"]))
-                if recorded not in allowed:
+        self._needs_city = False
+        previous, self._paused_search = self._paused_search, None
+        surname, given = (" ".join(normalize("NFC", part).split()) for part in (nachname, vorname))
+        if not surname or not given:
+            return _reply("Bitte Vor- und Nachnamen getrennt erfragen.", "name_noetig")
+
+        # A partial lookup may continue only for the same supplied names in this call.
+        # It never authorizes verification, even if the exact spelling already matched.
+        key = (surname, given)
+        search = previous if previous and previous.key == key else _Search(key)
+        try:
+            for index, spellings in enumerate(_spellings(surname, given)):
+                if index < search.stage:
                     continue
-                pid = _identifier(row["id"])
-                if candidates.setdefault(pid, recorded) != recorded:
-                    raise _Stop("Widersprüchliche Passagierdaten. Bitte erneut suchen.")
-        if not candidates:
-            raise _Stop("Kein eindeutiger Namensfund. Bitte Schreibweise erfragen.")
-        self._candidates = candidates
-        return _reply("Bitte das Geburtsjahr erfragen und verifizieren.", "geburtsjahr_noetig")
+                search.stage = index
+                allowed = {(_name(last), _name(first)) for last, first in spellings}
+                for last, first in spellings:
+                    if (last, first) in search.checked:
+                        continue
+                    data = await self._get("passagiere", nachname=last, vorname=first)
+                    for row in _items(data, "treffer"):
+                        recorded = (_name(row["nachname"]), _name(row["vorname"]))
+                        if recorded not in allowed:
+                            continue
+                        pid = _identifier(row["id"])
+                        if search.matches.setdefault(pid, recorded) != recorded:
+                            raise _Stop("Widersprüchliche Passagierdaten. Bitte erneut suchen.")
+                    search.checked.add((last, first))
+                if search.matches:
+                    self._candidates = search.matches
+                    self._needs_city = index > 0
+                    return _reply("Bitte das Geburtsjahr erfragen und verifizieren.", "geburtsjahr_noetig")
+        except _Busy as exc:
+            self._paused_search = search
+            return _reply(str(exc) + " Suche nur auf Wunsch mit denselben Namen fortsetzen.",
+                          "suche_pausiert")
+        except (httpx.HTTPError, _Stop, KeyError, TypeError, ValueError):
+            return _reply("Namenssuche derzeit nicht verfügbar. Kein Suchergebnis ableiten. "
+                          "Keine Daten nennen. Service anbieten.", "fehler")
+        return _reply(
+            "Keine Übereinstimmung. Vor- und Nachnamen getrennt und in der Schreibweise der "
+            "Buchung erfragen. Bei Umlauten geht auch ae, oe oder ue. Keine Namen vorschlagen.",
+            "name_pruefen",
+        )
 
     @_tool
     async def verifiziere(
         self, geburtsjahr: int, wohnort: str = "", ursprungsflug: str = "",
     ) -> dict:
         self._person = self._pending = None
+        if self._paused_search:
+            return _reply("Namenssuche noch nicht abgeschlossen. Nach der Wartezeit nur auf Wunsch "
+                          "dieselbe Suche fortsetzen.", "suche_pausiert")
         if not self._candidates:
             raise _Stop("Bitte zuerst nach Vor- und Nachnamen suchen.")
         if not re.fullmatch(r"[0-9]{4}", str(geburtsjahr)):
@@ -267,7 +332,7 @@ class Partner:
                 raise _Stop("Passagierdaten geändert. Bitte erneut suchen.")
 
         matches = [p for p in people if str(p["geburtsjahr"]) == str(geburtsjahr)]
-        if len(matches) > 1 and not wohnort.strip():
+        if matches and (self._needs_city or len(matches) > 1) and not wohnort.strip():
             return _reply("Bitte zusätzlich den Wohnort erfragen.", "wohnort_noetig")
         if wohnort.strip():
             city = _name(wohnort, transliterate=True)
