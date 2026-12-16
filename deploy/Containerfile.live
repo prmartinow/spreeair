@@ -1,0 +1,12 @@
+# A single process owns authentication, call limits and active audio sessions.
+FROM docker.io/library/python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/tmp
+WORKDIR /app
+COPY deploy/live.lock ./
+RUN python -m pip install --disable-pip-version-check --no-cache-dir --no-compile \
+        --require-hashes --no-deps -r live.lock && python -m pip check
+COPY spreeair/ spreeair/
+COPY web/ web/
+USER 10001:10001
+EXPOSE 8080
+CMD ["uvicorn", "spreeair.live_app:create_app", "--factory", "--workers", "1", "--no-access-log", "--proxy-headers", "--host", "0.0.0.0", "--port", "8080", "--ws-max-size", "4096", "--ws-max-queue", "16", "--ws-per-message-deflate", "false"]

@@ -1,0 +1,5 @@
+-r requirements.txt
+deepslate-livekit==0.1.28
+livekit-agents==1.9.3
+httpx>=0.28,<1
+websockets>=15,<17
