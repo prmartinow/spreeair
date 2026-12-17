@@ -91,6 +91,57 @@ class TestHotline(IsolatedAsyncioTestCase):
             await agent.aclose()
             await session.aclose()
 
+    async def test_resume_only_speaks_the_pending_question(self):
+        for question in ("", "What day works for you?", "Welcher Tag passt Ihnen?"):
+            self.speak.reset_mock()
+            session, agent = hotline.create_session(resume_question=question)
+            self.addAsyncCleanup(agent.aclose)
+            self.addAsyncCleanup(session.aclose)
+            entered = asyncio.Event()
+            original = agent.on_enter
+
+            async def enter():
+                await original()
+                entered.set()
+
+            with patch.object(agent, "on_enter", enter):
+                await session.start(agent=agent, record=False)
+                await asyncio.wait_for(entered.wait(), 2)
+            if question:
+                self.speak.assert_awaited_once_with(question, True, False)
+            else:
+                self.speak.assert_not_awaited()
+
+        chat, agent = hotline.create_session(text_only=True, resume_question="")
+        self.addAsyncCleanup(agent.aclose)
+        self.addAsyncCleanup(chat.aclose)
+        assert not agent.welcome
+
+    async def test_only_last_complete_unanswered_question_can_survive_idle(self):
+        for self.question in (*hotline.GREETINGS.values(), "How can I help?", "Wie kann ich helfen?"):
+            self.readback()
+            assert not self.agent.resume_question
+        self.question = "I can look into that. Which day works best?"
+        self.readback()
+        assert self.agent.resume_question == "Which day works best?"
+        self.speech("listening", "speaking")
+        assert not self.agent.resume_question
+        self.speech("speaking", "listening")
+        self.readback(interrupted=True)
+        assert not self.agent.resume_question
+        self.question = "Gerne. Was ist Ihr Ziel?"
+        self.readback()
+        assert self.agent.resume_question == "Was ist Ihr Ziel?"
+        self.transcribe("Berlin")
+        assert not self.agent.resume_question
+        self.readback()
+        self.question = "I have checked the flight."
+        self.readback()
+        assert not self.agent.resume_question
+        await self.offer()
+        self.readback()
+        assert not self.agent.resume_question
+
     async def test_missing_config_and_read_only_default(self):
         del self.config["DEEPSLATE_VENDOR_ID"]
         with pytest.raises(ValueError, match="DEEPSLATE_VENDOR_ID"):

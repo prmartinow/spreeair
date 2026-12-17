@@ -229,14 +229,27 @@ def _typed_names(text: str, surname: str, given: str) -> tuple[str, str]:
     return surname, given
 
 
+def _last_question(text: str) -> str:
+    """Only repeat the final question, never a preceding explanation or greeting."""
+    text = text.strip()
+    if not text.endswith("?") or any(greeting.endswith(text) for greeting in GREETINGS.values()):
+        return ""
+    question = re.split(r"(?<=[.!?])\s+(?=[A-ZÄÖÜ])", text)[-1]
+    if len(question) > 240 or "?" in question[:-1] or len(question) < 3:
+        return ""
+    return question
+
+
 class Hotline(Agent):
     def __init__(self, partner: Partner, model: RealtimeModel, on_tool: ToolCallback | None,
-                 language: str = "en"):
+                 language: str = "en", resume_question: str | None = None):
         self._chat = not model.capabilities.audio_output
         self.slow_repeats = not self._chat and _slow_repeats_enabled()
         self._language = _language(language)
-        # The browser shows this opening line in chat. Voice calls speak GREETINGS instead.
-        self.welcome = WELCOMES[self._language] if self._chat else ""
+        # None is a new conversation. An empty string means resume in listening mode.
+        self.welcome = WELCOMES[self._language] if self._chat and resume_question is None else ""
+        self._opening = GREETINGS[self._language] if resume_question is None else resume_question
+        self.resume_question = ""
         super().__init__(instructions=_instructions(self._chat, self._language))
         self._partner = partner
         partner.on_processing = self._processing
@@ -261,8 +274,9 @@ class Hotline(Agent):
             return
         self.session.on("user_state_changed", self._turn)
         self.session.on("user_input_transcribed", self._transcript)
-        realtime = cast(DeepslateRealtimeSession, self.realtime_llm_session)
-        await realtime.speak_direct(GREETINGS[self._language])
+        if self._opening:
+            realtime = cast(DeepslateRealtimeSession, self.realtime_llm_session)
+            await realtime.speak_direct(self._opening)
 
     def set_deadline(self, deadline: float) -> None:
         self._partner.deadline = deadline
@@ -291,7 +305,14 @@ class Hotline(Agent):
 
     def _message(self, event: ConversationItemAddedEvent) -> None:
         item = event.item
-        if self._proposal and item.type == "message" and item.role == "assistant":
+        if item.type != "message" or item.role != "assistant":
+            return
+        # A proposal expires on disconnect. Never invite a yes to an expired offer.
+        if not self._chat:
+            self.resume_question = (
+                "" if self._proposal or item.interrupted else _last_question(item.text_content or "")
+            )
+        if self._proposal:
             asked = not item.interrupted and asks_about(
                 self._action, item.text_content or "", self._question, self._question_en
             )
@@ -316,6 +337,8 @@ class Hotline(Agent):
         await realtime.send_text(text, mode=TriggerMode.IMMEDIATE)
 
     def _transcript(self, event: UserInputTranscribedEvent) -> None:
+        if event.is_final and event.transcript.strip():
+            self.resume_question = ""
         if event.is_final and self._phase in {"replying", "answered"}:
             self._reply = (self._reply + " " + event.transcript).strip()
             self._transcribed.set()
@@ -323,6 +346,7 @@ class Hotline(Agent):
     def _turn(self, event: UserStateChangedEvent) -> None:
         # Bind the final transcript to a fresh turn after uninterrupted playout.
         if event.new_state == "speaking":
+            self.resume_question = ""
             self._transcribed = asyncio.Event()
             self._reply = ""
             self._phase = "replying" if self._phase == "waiting" else "idle"
@@ -585,7 +609,7 @@ def _instructions(text_only: bool, language: str = "en") -> str:
 def create_session(
     *, allow_writes: bool = False, on_tool: ToolCallback | None = None,
     coordinator: BookingCoordinator | None = None, text_only: bool = False,
-    language: str = "en",
+    language: str = "en", resume_question: str | None = None,
 ) -> tuple[AgentSession, Hotline]:
     """Build a fresh session. The caller attaches audio I/O and starts LiveKit."""
     key = _required("SPREEAIR_KEY")
@@ -613,4 +637,4 @@ def create_session(
         turn_handling={"interruption": {"enabled": True, "resume_false_interruption": False}},
     )
     partner = Partner(key, allow_writes=allow_writes, coordinator=coordinator)
-    return session, Hotline(partner, model, on_tool, language)
+    return session, Hotline(partner, model, on_tool, language, resume_question)
