@@ -8,7 +8,7 @@ All 16 combinations passed. The same four scenarios ran in German and English ov
 
 1. After identity verification, the passenger selects a flight or rail. The server prepares that choice and returns a single question in the conversation language. In English the example asks “Shall I rebook you free of charge on flight SPR 23 to Munich on 16 December 2026 at 19:30?”
 2. The passenger replies “Yes, please.”, “Ja, bitte.” or “Ja”. This sends one POST. No second approval is needed.
-3. On HTTP 202 with a valid pending reference, the hotline gives one notice. In German it says “Die Buchung wird gerade bearbeitet, einen Moment bitte.” In English it says “Your booking is being processed. One moment, please.”
+3. On HTTP 202 with a valid pending reference, the hotline shows processing. Only after four seconds still pending can the voice agent give one notice. A new caller turn suppresses it. In German it says “Die Buchung wird gerade bearbeitet, einen Moment bitte.” In English it says “Your booking is being processed. One moment, please.”
 4. Only passenger GETs follow. The final event replaces processing with a verified outcome or an offer of human review.
 
 | Synthetic result | POSTs per run | Read times in seconds | Final result |

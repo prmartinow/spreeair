@@ -54,6 +54,7 @@ class TestHotline(IsolatedAsyncioTestCase):
             "code-tool:1": True,
         }
         assert "Keine Ankündigung" in opts.system_prompt
+        assert "Die einzige Rückruffrage" in opts.system_prompt
         assert all("Sag vorher" not in tool.info.description for tool in self.agent.tools)
         assert self.session.llm._tts_config.voice_id == "voice"
         assert self.session.llm.capabilities.audio_output

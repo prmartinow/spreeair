@@ -31,7 +31,7 @@ A paused search is incomplete. Wait for the airline’s retry interval and the c
 
 1. Prepare one rebooking, hotel, domestic train voucher, lounge pass or callback. A pending proposal holds the request and a snapshot of its conditions.
 2. Prepare the selected option immediately. Ask one complete question in the caller’s language. The server matches the German or English wording for flight and rail, including the selected itinerary. A fresh “Ja”, “Ja, bitte” or “Yes, please” after the uninterrupted question is sufficient. Stale replies, interruptions and conditional answers cannot authorize a booking.
-   A change of channel, a conditional yes or a complaint about a repeated question does not confirm a callback. Retire that offer. A new explicit request can open a fresh proposal and requires a separate answer. For example, “Ja, ja, mach mal” after the complete question authorizes it. “Ja, per E-Mail” does not.
+   Offer a callback as a statement when describing options. Only the prepared question asks for consent. A change of channel, a conditional yes or a complaint about a repeated question does not confirm a callback. Retire that offer. A new explicit request can open a fresh proposal and requires a separate answer. For example, “Ja, ja, mach mal” after the complete question authorizes it. “Ja, per E-Mail” does not.
 
 3. Recheck the passenger, rules and availability before submitting. The proposal can be used once. Changes to the offer require new consent.
 4. For immediate rebooking, require HTTP 200 with OK, the matching passenger and flight, and the updated passenger record. Other immediate services need a matching receipt with HTTP 200 or 201. A rail receipt may name the confirmed destination by city or airport code.

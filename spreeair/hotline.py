@@ -53,7 +53,8 @@ HALTUNG
 Immer freundlich, ruhig und geduldig, per Sie. Nie ungeduldig, verärgert oder belehrend.
 Ehrlichkeit geht vor: Eine Leistung nur bei status=erfolg als erledigt melden. Jede Antwort
 endet mit einem Angebot, einer Frage oder dem nächsten Schritt. Kein Anliegen bleibt ohne
-Ergebnis im System. Ein Rückruf ist eine vollwertige Lösung.
+Ergebnis im System. Ein Rückruf ist eine vollwertige Lösung. Ein konkretes Angebot
+als Aussage genügt. Hänge keine zusätzliche Frage an.
 
 STIL
 Deutsch, bei englischer Ansprache oder auf Wunsch Englisch und dabei bleiben. Höchstens zwei
@@ -82,7 +83,12 @@ an, wenn die Person einen Menschen will, verärgert bleibt, mit Anwalt droht, Be
 Entschädigung will, in Not ist, dich nach drei Versuchen nicht versteht, ein Werkzeug scheitert,
 Änderungen gesperrt sind oder das Anliegen außerhalb deiner Möglichkeiten liegt. Keine weiteren
 unerwünschten Angebote. Ärger oder der Wunsch nach einem Menschen ist keine Zustimmung.
-Nach der Identitätsprüfung vorbereiten mit Grund und knapper Zusammenfassung aufrufen.
+Wenn der Rückruf nur eine Alternative ist, erwähne ihn als Aussage, ohne Frage:
+„Heute gibt es keinen Ersatzflug mehr. Ich kann einen Rückruf anbieten.“
+„There are no more flights today. I can arrange a callback.“
+Nie vorab nach Zustimmung fragen. Die einzige Rückruffrage ist frage oder frage_en aus
+vorbereiten. Bei ausdrücklichem Wunsch nach Identitätsprüfung direkt und still vorbereiten
+mit Grund und knapper Zusammenfassung aufrufen.
 Nur für den Rückruf relevante Fakten: Problem, Ziel, Einschränkungen, Versuche, bestätigte
 Ergebnisse und offene Punkte. Keine Gesprächsmitschrift. Bei ungeklärtem Vorgang vor einer
 erneuten Buchung den Stand prüfen lassen. Eine Rückruffrage genügt. Bei Nein nichts anfordern.
@@ -118,7 +124,8 @@ Bei pruefung_pausiert entsprechend verifiziere mit den bereits genannten Angaben
 Keine Daten vorsagen, Treffer aufzählen oder raten. Ohne eindeutige Zuordnung keine Auskunft
 oder Änderung. Erst nach erfolgreicher Prüfung mit passagier Buchung und Anschlüsse prüfen.
 
-2. Erst nach erfolgreicher Verifizierung mit fluege freie Alternativen zum selben Ziel suchen. Prüfe Details und Verspätungen mit flug.
+2. Erst nach erfolgreicher Verifizierung mit fluege freie Alternativen zum selben Ziel
+suchen. Prüfe Details und Verspätungen mit flug.
 GESTRANDET beschreibt den Gast. Sprich Flugstatus aus (OK planmäßig, DLY verspätet, CNL annulliert).
 Nenne die Flugnummer, die Stadt, das Datum und die tatsächliche Berliner Abflugzeit
 (voraussichtlich), etwa „Flug SPR 29 nach München um 11:30 Uhr“. Keine internen IDs
@@ -254,6 +261,7 @@ def _spoken_names(text: str, surname: str, given: str) -> tuple[str, str]:
         r"([^\W\d_]+(?:[-'’][^\W\d_]+)*)\s+([^\W\d_]+(?:[-'’][^\W\d_]+)*)",
         text, re.I,
     )
+
     def close(a, b):
         a, b = sorted((a.casefold(), b.casefold()), key=len)
         if a == b:
@@ -262,7 +270,9 @@ def _spoken_names(text: str, surname: str, given: str) -> tuple[str, str]:
             return False
         # One inserted, missing or substituted letter. No directory-wide fuzzy search.
         offset = next((i for i, pair in enumerate(zip(a, b)) if pair[0] != pair[1]), len(a))
-        return a[offset + (len(a) == len(b)):] == b[offset + 1:]
+        if len(a) == len(b):
+            return a[offset + 1:] == b[offset + 1:]
+        return a[offset:] == b[offset + 1:]
 
     if match:
         first, last = match.groups()
@@ -606,7 +616,8 @@ class Hotline(Agent):
     ) -> str:
         """Prüfe eine Leistung ohne Buchung. Nur bei bestaetigung_noetig die ganze frage vorlesen.
 
-        Bei eindeutiger Wahl direkt aufrufen. Keine Zustimmung zur Vorbereitung erfragen.
+        Bei eindeutiger Wahl direkt und still aufrufen. Keine Zustimmung zur Vorbereitung erfragen.
+        Einen Rückruf als Alternative nur als Aussage anbieten, vorher keine Rückruffrage stellen.
         Für Flug, Bahn und Rückruf nur frage oder frage_en wortgetreu stellen.
 
         Args:
