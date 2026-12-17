@@ -61,6 +61,30 @@ _CONFIRM = re.compile(
 )
 
 
+# Match the entire reply. A repeated yes can be emphasis, but never remove a
+# trailing objection, another channel, a condition or a question.
+_NATURAL_YES = re.compile(
+    r"(?:(?:ja|okay|ok)(?: ja)? )?(?:klar |gerne? )?"
+    r"(?:mach (?:das|mal|das mal)|machen sie das(?: gerne?)?|machen sie das mal|"
+    r"machen sie das bitte|das können sie machen|das wäre (?:gut|super|toll)|"
+    r"bitte machen sie das|ja gerne?|sehr gerne?)(?: bitte| danke)?"
+)
+
+
+def requests_callback(text: str) -> bool:
+    """A fresh request permits only a new offer, never a submission."""
+    words = " ".join(re.findall(r"\w+", text.casefold()))
+    return bool(re.fullmatch(
+        r"(?:ja |yes |okay |ok )?(?:bitte |please )?(?:"
+        r"(?:kannst du|können sie|könnt ihr|ich möchte|ich hätte gerne?) (?:mir |für mich )?"
+        r"(?:bitte )?(?:doch )?(?:einen )?rückruf(?: organisieren| anfordern| vereinbaren)?|"
+        r"(?:rufen sie mich|ruf mich|können sie mich|kannst du mich) (?:bitte )?"
+        r"(?:zurück|zurückrufen)|(?:einen )?rückruf(?: anfordern)?|"
+        r"(?:(?:can|could|would) you (?:please )?)?(?:call me back|(?:request|arrange) a callback)|"
+        r"i (?:want|would like) a callback)(?: bitte| please)?", words,
+    ))
+
+
 def clear_consent(transcript: str, action: str = "") -> bool:
     if any(mark in transcript for mark in ("?", "…", "...")):
         return False
@@ -68,7 +92,10 @@ def clear_consent(transcript: str, action: str = "") -> bool:
     if action == "rueckruf":
         if re.search(r"\b(?:rebook|book|booking|umbuchung|buchen)\b", words):
             return False
+        if re.fullmatch(r"(?:ja ){0,2}(?:bitte )?(?:rufen sie mich (?:bitte )?zurück|"
+                        r"zurückrufen|den rückruf (?:anfordern|vereinbaren))(?: bitte| danke)?", words):
+            return True
         if words in {"please call me back", "yes please call me back", "ja bitte zurückrufen",
                      "bitte rufen sie mich zurück", "ja bitte rufen sie mich zurück"}:
             return True
-    return bool(_CONFIRM.fullmatch(words)) and words not in {"bitte", "please"}
+    return bool(_CONFIRM.fullmatch(words) or _NATURAL_YES.fullmatch(words)) and words not in {"bitte", "please"}

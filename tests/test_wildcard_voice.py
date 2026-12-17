@@ -54,6 +54,8 @@ class TestWildcardVoice(IsolatedAsyncioTestCase):
         assert "lounge" in self.agent.instructions.casefold()
 
     async def test_live_hints_reach_the_model_without_rewriting(self):
+        self.partner.verifiziere.return_value = {"status": "ok"}
+        await self.agent.verifiziere(1987)
         notice = {
             "status": "ok", "hinweis": "Anschluss prüfen.",
             "meldungen": [{"text": "Umsteigeverbindungen über FRA betroffen"}],

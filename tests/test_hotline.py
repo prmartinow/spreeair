@@ -465,6 +465,40 @@ class TestHotline(IsolatedAsyncioTestCase):
             assert json.loads(await self.agent.bestaetigen(True))["status"] == "fehler"
         self.partner.bestaetigen.assert_not_awaited()
 
+    async def test_callback_loop_needs_a_fresh_request_and_then_separate_consent(self):
+        self.question = "Soll ich für Sie einen Rückruf durch SpreeAir anfordern?"
+        self.partner.vorbereiten.return_value = {
+            "status": "bestaetigung_noetig", "vorschlag_id": "opaque", "frage": self.question,
+        }
+        self.partner.bestaetigen.return_value = {"status": "erfolg", "aktion": "rueckruf"}
+
+        async def prepare():
+            return json.loads(await self.agent.vorbereiten(
+                "rueckruf", grund="Hotel", zusammenfassung="Unterkunft am BER benötigt.",
+            ))
+
+        def say(text):
+            self.speech("listening", "speaking")
+            self.transcribe(text)
+            self.speech("speaking", "listening")
+
+        assert (await prepare())["status"] == "bestaetigung_noetig"
+        self.readback()
+        for text in ("Ja, ja, schicken Sie mir per E-Mail.", "Ja, wie oft denn noch?",
+                     "Ich habe doch schon Ja gesagt!", "Ja, bitte."):
+            say(text)
+            assert json.loads(await self.agent.bestaetigen(True))["status"] == "fehler"
+            assert (await prepare())["status"] == "fehler"
+        self.partner.vorbereiten.assert_awaited_once()
+        self.partner.bestaetigen.assert_not_awaited()
+        say("Kannst du einen Rückruf organisieren?")
+        assert (await prepare())["status"] == "bestaetigung_noetig"
+        self.partner.bestaetigen.assert_not_awaited()
+        self.readback()
+        say("Ja, ja, mach mal.")
+        assert json.loads(await self.agent.bestaetigen(True))["status"] == "erfolg"
+        self.partner.bestaetigen.assert_awaited_once()
+
     async def test_confirmation_does_not_cross_between_caller_turns(self):
         await self.offer()
         self.readback()
@@ -480,6 +514,7 @@ class TestHotline(IsolatedAsyncioTestCase):
 
 @pytest.mark.parametrize("phrase", [
     "Ja, bitte buchen Sie mich verbindlich auf diesen Flug um.", "Ja, bitte.",
+    "Ja, ja, mach mal.", "Ja, klar, machen Sie das.", "Ja, das wäre super.", "Machen Sie das mal.",
     "Ja.", "Gerne", "Ja, machen Sie das bitte!", "Ich bestätige die Umbuchung.",
     "Yes, please.", "Yes", "Okay, mach das.", "OK mach das!", "Go ahead", "Yes, please do.",
 ])
@@ -490,6 +525,8 @@ def test_clear_answers(phrase):
 @pytest.mark.parametrize("phrase", [
     "", "Nur wenn", "Nein", "Nicht umbuchen", "Ja, aber", "Yes if it's free",
     "What does it cost?", "Okay, mach das?", "Okay, mach das nur wenn es gratis ist",
+    "Ja, mach mal, aber nur wenn es kostenlos ist.", "Ja, wie oft denn noch?",
+    "Ja, ja, schicken Sie mir per E-Mail.", "Ja ja, schicken Sie mir Infos. Ja, klar, machen Sie das.",
     "Ja, halt!", "Ja?", "Ja, lieber den anderen.", "Ich weiß nicht", "Bitte?",
 ])
 def test_ambiguous_answers(phrase):

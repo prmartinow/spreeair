@@ -24,7 +24,7 @@ from livekit.agents import (
     function_tool,
 )
 
-from .consent import asks_about, clear_consent
+from .consent import asks_about, clear_consent, requests_callback
 from .partner import BookingCoordinator, Partner
 
 
@@ -87,6 +87,9 @@ Nur für den Rückruf relevante Fakten: Problem, Ziel, Einschränkungen, Versuch
 Ergebnisse und offene Punkte. Keine Gesprächsmitschrift. Bei ungeklärtem Vorgang vor einer
 erneuten Buchung den Stand prüfen lassen. Eine Rückruffrage genügt. Bei Nein nichts anfordern.
 Bei fehlendem Beleg keine Zusage, keinen zweiten Rückruf anbieten oder abschicken.
+Bei Unklarheit, Kanalwechsel (z.B. E-Mail) oder Beschwerde die Rückruffrage nicht
+wiederholen. Beantworte nur das Anliegen. E-Mail ist nicht verfügbar. Nach Ablehnung
+oder fehlender Freigabe den Rückruf erst auf einen neuen ausdrücklichen Wunsch vorbereiten.
 Für den Rückruf keine Telefonnummer oder zusätzlichen Kontaktdaten erfragen.
 Erst nach bestätigter Rückrufanfrage sagen, dass ein Kollege mit Kenntnis des Anliegens
 zurückruft, ohne Zeitpunkt.
@@ -147,7 +150,9 @@ Ja genau dazu erlaubt bestaetigen mit bestaetigt=true, sofort und ohne vorher et
 „Ja“, „Ja, bitte“, „Okay, mach das“, „Yes, please“ und „Yes, make the booking, please“ gelten.
 „Was kostet das?“ ist keine Zusage.
 Bei Ablehnung mit false verwerfen. Nach Unterbrechung, Rückfrage oder „Ja, aber“ erst klären,
-die aktuelle vollständige Frage einmal stellen. Ein klares Ja genügt.
+bei einer Reiseänderung die aktuelle vollständige Frage einmal stellen. Ein klares Ja genügt.
+„Ja, ja, mach mal“ und „Ja, klar, machen Sie das“ sind nach vollständiger Frage eindeutig.
+„Wie oft denn noch?“ oder „Schicken Sie mir eine E-Mail“ sind keine Zustimmung.
 Bei Platzverlust oder Regeländerung das alte Angebot verwerfen.
 Wenn sich etwas ändert, nenne den belegten Grund. „Tut mir leid, der Platz ist
 nicht mehr frei. Ich schaue nach der nächsten Verbindung.“ Alternative mit fluege neu
@@ -202,6 +207,12 @@ ist keine Zustimmung. Bei laufender Bearbeitung nur den einen Systemhinweis abwa
 
 PUBLIC_LOOKUPS = ("regeln", "lage")
 NOTICE_AFTER = 4.0
+CALLBACK_STOP = json.dumps({
+    "status": "fehler",
+    "hinweis": "Kein Rückruf angefordert. Keine weitere Rückruffrage stellen, nicht erneut "
+               "vorbereiten. Auf das Anliegen eingehen. Bei Wunsch nach E-Mail erklären, "
+               "dass dieser Kanal nicht verfügbar ist. Dann auf den Gast warten.",
+}, ensure_ascii=False)
 
 ToolCallback = Callable[[dict], Awaitable[None]]
 
@@ -294,6 +305,7 @@ class Hotline(Agent):
         self._state_lock = asyncio.Lock()
         self._closed = False
         self._phase = "idle"
+        self._callback_stopped: asyncio.Event | None = None
         self._action = ""
         self._question = ""
         self._question_en = ""
@@ -472,6 +484,11 @@ class Hotline(Agent):
         if name in PUBLIC_LOOKUPS:
             return await self._invoke(name, operation, *args)
         async with self._state_lock:
+            if name == "vorbereiten" and args[0] == "rueckruf" and self._callback_stopped:
+                text = await self._turn_text()
+                if self._callback_stopped is self._transcribed or not text or not requests_callback(text):
+                    return CALLBACK_STOP
+                self._callback_stopped = None
             if name in {"passagier", "fluege", "flug"} and not self._verified:
                 return json.dumps({"status": "fehler", "hinweis":
                                    "Erst Identität prüfen. Nur die nächste fehlende Angabe erfragen."})
@@ -518,22 +535,28 @@ class Hotline(Agent):
         await self._progress(name, progress, result.get("aktion", ""))
         return json.dumps(result, ensure_ascii=False)
 
+    async def _turn_text(self) -> str | None:
+        # Opal can request a tool just before the final transcript arrives.
+        if self._chat:
+            return self._reply
+        turn = self._voice_final
+        if turn is not None and not turn.is_set():
+            try:
+                await asyncio.wait_for(turn.wait(), timeout=.8)
+            except TimeoutError:
+                pass
+        if turn is not self._voice_final or self._closed:
+            return None
+        return self._voice_text
+
     @function_tool()
     async def suche(self, nachname: str, vorname: str) -> str:
         """Suche sofort mit beiden angegebenen Namen. Nur bei name_pruefen eine Korrektur erfragen."""
-        if self._chat:
-            nachname, vorname = _typed_names(self._reply, nachname, vorname)
-        else:
-            # Opal may emit the tool arguments before the final voice transcript.
-            turn = self._voice_final
-            if turn is not None and not turn.is_set():
-                try:
-                    await asyncio.wait_for(turn.wait(), timeout=.8)
-                except TimeoutError:
-                    pass
-            if turn is not self._voice_final or self._closed:
-                return json.dumps({"status": "fehler", "hinweis": "Nur die neue Eingabe beachten."})
-            nachname, vorname = _spoken_names(self._voice_text, nachname, vorname)
+        text = await self._turn_text()
+        if text is None:
+            return json.dumps({"status": "fehler", "hinweis": "Nur die neue Eingabe beachten."})
+        names = _typed_names if self._chat else _spoken_names
+        nachname, vorname = names(text, nachname, vorname)
         return await self._run("suche", self._partner.suche, nachname, vorname)
 
     @function_tool()
@@ -624,16 +647,26 @@ class Hotline(Agent):
         consent = (self._phase == "answered" and turn is self._transcribed
                    and turn.is_set() and clear_consent(self._reply, self._action))
         if self._closed or not proposal or proposal != self._proposal or (bestaetigt and not consent):
+            if self._callback_stopped and not self._proposal:
+                return CALLBACK_STOP
+            if (self._action == "rueckruf" and proposal and proposal == self._proposal
+                    and turn is self._transcribed and not self._closed):
+                self._phase = "idle"
+                self._proposal = None
+                self._callback_stopped = turn
+                await self._progress("bestaetigen", "abgebrochen")
+                return CALLBACK_STOP
             await self._progress("bestaetigen", "fehler")
             return json.dumps({
                 "status": "fehler",
-                "hinweis": "Keine Freigabe. Keine Buchung gesendet. Bei klarem Wunsch erneut vorbereiten "
-                           "und nur die vollständige Frage ohne Einleitung stellen. Bei Unklarheit "
-                           "zuerst Rückfrage klären.",
+                "hinweis": "Keine Freigabe. Nichts gesendet. Beantworte zuerst das Anliegen. "
+                           "Nicht automatisch neu vorbereiten oder dieselbe Frage wiederholen.",
             }, ensure_ascii=False)
         self._proposal = None
         self._phase = "idle"
         self._submitted = bestaetigt
+        if self._action == "rueckruf" and not bestaetigt:
+            self._callback_stopped = turn
         self._english_notice = self._english_offer or bool(re.search(
             r"\b(yes|please|go ahead|do it|do that|that works|i agree|i confirm|i accept|book it|rebook me)\b",
             self._reply, re.I,

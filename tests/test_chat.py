@@ -622,6 +622,10 @@ def test_callback_requires_its_own_question_and_receipt(monkeypatch, airline, la
             result = json.loads(await agent.bestaetigen(case != "refused"))
             if case in {"angry", "refused", "unrelated", "rebook"}:
                 assert not posts and result["status"] in {"abgebrochen", "fehler"}
+                again = json.loads(await agent.vorbereiten("rueckruf", grund="Service",
+                                                           zusammenfassung=summary))
+                assert again["status"] == "fehler" and "frage" not in again
+                assert not posts
                 return
             assert result["status"] == ("unklar" if case == "failed" else "erfolg")
             assert "C-8" not in str(result) and "Rückruf anbieten" not in result["hinweis"]
