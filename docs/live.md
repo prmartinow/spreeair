@@ -33,7 +33,7 @@ A paused search is incomplete. Wait for the airline’s retry interval and the c
 2. Prepare the selected option immediately. Ask one complete question in the caller’s language. The server matches the German or English wording for flight and rail, including the selected itinerary. A fresh “Ja”, “Ja, bitte” or “Yes, please” after the uninterrupted question is sufficient. Stale replies, interruptions and conditional answers cannot authorize a booking.
 3. Recheck the passenger, rules and availability before submitting. The proposal can be used once. Changes to the offer require new consent.
 4. For immediate rebooking, require HTTP 200 with OK, the matching passenger and flight, and the updated passenger record. Other immediate services need a matching receipt with HTTP 200 or 201. A rail receipt may name the confirmed destination by city or airport code.
-5. For PENDING with a valid operation ID on HTTP 200, 201 or 202, the hotline gives one waiting message. For travel requests it checks only the verified passenger record immediately and about every three seconds for up to 25 seconds. Retry-After can postpone these reads. Hangup and the call deadline stop them.
+5. For PENDING with a valid operation ID on HTTP 200, 201 or 202, the hotline shows processing and speaks at most one waiting message for a slow transaction. For travel requests it checks only the verified passenger record immediately and about every three seconds for up to 25 seconds. Retry-After can postpone these reads. Hangup and the call deadline stop them.
 6. Confirm a pending rebooking only when that passenger is UMGEBUCHT on the offered replacement. For rail, require BAHN at the verified destination and a genuine voucher code. Conflicting operation details block confirmation. The passenger record cannot prove a callback.
 7. If confirmation is still missing, offer human review and check the Desk. Never repeat the submission. A lost POST response alone cannot establish that the airline accepted a request.
 
@@ -52,16 +52,25 @@ Use the current airline state for each decision. During a call, the adapter fetc
 
 Run `.venv/bin/python -m pytest -q tests/test_wildcard.py tests/test_wildcard_voice.py` with the test dependencies installed. These tests use synthetic inventory and simulated submissions. They consume no voice credits and never change competition records.
 
-## Opal experiments
+## Opal voice turns
 
-The session enables tool keepalive and time notes alongside four server experiments.
+Routine checks run silently. Ask for the next missing detail or give one answer after the related lookups complete. Only a transaction still pending after four seconds can trigger a spoken waiting notice. The browser continues to show tool progress. Chat uses that status instead of sending a second message. The agent enables flight and booking lookups after passenger verification. A fresh name search removes them. The airline adapter checks identity independently.
 
-- `async-tools:1` lets Opal continue speaking while a tool runs. A pending result is never a receipt. The server serializes passenger operations, rechecks consent before submission and emits the dashboard confirmation only after verified success.
-- `speculative-inference:1` can start `regeln` and `lage` during a pause. Neither public lookup changes the caller's identity or proposal. All passenger and action tools wait for a normal invocation.
-- `terminal-check:1` checks terminal tools when available. This hotline records callbacks and leaves hangup to the caller. It has no transfer or end-call tool.
-- `code-tool:1` enables the provider's JavaScript tool. The prompt limits it to date and time calculations. The backend still checks eligibility and executes all airline requests.
+Time notes, terminal checks and the calculation tool remain enabled. Asynchronous tools, tool keepalive and speculative lookups are off. The independent [voice probe](../tests/opal_matrix.py) uses a controlled German prompt and an in-memory airline. Never supply an airline key. Use a synthetic 16 kHz mono signed PCM16 clip asking about current conditions at BER.
 
-Check provider acceptance with a text-only session after changing the settings. Session initialization verifies the configuration, while individual tool behavior needs separate tests.
+| Opal preview settings | 50 ms lookup | 5 s lookup |
+|---|---|---|
+| Neither | One answer | One answer |
+| Asynchronous tools only | One answer | Extra turn then answer |
+| Keepalive only | One answer | Extra turn then answer |
+| Both | One answer | Extra turn then answer |
+
+One call per cell on 17 December 2026. With speculative reads enabled, the fast keepalive-only call and the slow asynchronous-only call each started two lookups. Two further controls with all three features off each produced one lookup and one answer. The small sample cannot establish a duplicate rate or attribute every repeat to one setting. The probe counts completed assistant messages and checks for a word unique to the mock result. Audio packet gaps alone cannot identify a separate reply.
+
+Run the four combinations and then the two controls in an isolated provider environment. Both commands start paid sessions. The default automated suite runs offline.
+
+    python -m tests.opal_matrix --metered < caller.pcm
+    python -m tests.opal_matrix --metered --control < caller.pcm
 
 ## Host the service
 

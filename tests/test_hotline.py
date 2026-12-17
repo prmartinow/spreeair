@@ -49,14 +49,12 @@ class TestHotline(IsolatedAsyncioTestCase):
         opts = self.session.llm._opts
         assert opts.model == "opal-v3.0-preview"
         assert opts.experiments == {
-            "tool-keepalive:1": True,
             "time-note:1": True,
-            "async-tools:1": True,
-            "speculative-inference:1": {"tools": ["regeln", "lage"]},
             "terminal-check:1": True,
             "code-tool:1": True,
         }
-        assert set(opts.experiments["speculative-inference:1"]["tools"]) <= set(tools)
+        assert "Keine Ankündigung" in opts.system_prompt
+        assert all("Sag vorher" not in tool.info.description for tool in self.agent.tools)
         assert self.session.llm._tts_config.voice_id == "voice"
         assert self.session.llm.capabilities.audio_output
         assert self.session.llm.capabilities.turn_detection
@@ -259,6 +257,7 @@ class TestHotline(IsolatedAsyncioTestCase):
         assert "opaque" not in str(self.progress.await_args_list)
 
     async def test_one_spoken_processing_notice_and_one_final_outcome(self):
+        self.enterContext(patch.object(hotline, "NOTICE_AFTER", .005))
         for question, answer, line, final in (
             ("Soll ich Sie kostenlos auf Flug SPR 23 nach München am 16.12.2026 um 19:30 Uhr umbuchen?", "Ja, bitte.",
              "Die Buchung wird gerade bearbeitet, einen Moment bitte.", "unconfirmed"),
@@ -276,6 +275,9 @@ class TestHotline(IsolatedAsyncioTestCase):
 
             async def submit(*args, **kwargs):
                 await self.partner.on_processing()
+                self.speak.assert_not_awaited()
+                await self.partner.on_processing()
+                await asyncio.sleep(.02)
                 self.speak.assert_awaited_once_with(line, True, False)
                 if final == "success":
                     return {"status": "erfolg", "aktion": "umbuchung", "beleg": {"flugNr": "SPR 23"}}
@@ -296,6 +298,24 @@ class TestHotline(IsolatedAsyncioTestCase):
                 assert "Mitarbeiter" in events[-1]["message"] and "outcome" not in events[-1]
                 assert result["status"] == "unklar"
         assert self.partner.bestaetigen.await_count == 2
+
+    async def test_fast_pending_result_cancels_the_wait_notice(self):
+        self.enterContext(patch.object(hotline, "NOTICE_AFTER", .005))
+        await self.offer()
+        self.readback()
+        self.speech("listening", "speaking")
+        self.speech("speaking", "listening")
+        self.transcribe("Ja, bitte.")
+        self.speak.reset_mock()
+
+        async def submit(*args, **kwargs):
+            await self.partner.on_processing()
+            return {"status": "erfolg", "aktion": "umbuchung"}
+
+        self.partner.bestaetigen.side_effect = submit
+        await self.agent.bestaetigen(True)
+        await asyncio.sleep(.02)
+        self.speak.assert_not_awaited()
 
     async def test_tool_removes_internal_references_but_keeps_passenger_voucher(self):
         private = {"vorgangId": "V-1", "rueckrufId": "R-1"}

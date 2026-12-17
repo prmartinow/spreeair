@@ -348,8 +348,6 @@ async def bridge(socket, factory, *, allow_writes=False, limit=270, text_only=Fa
         if "outcome" in event:
             msg["outcome"] = event["outcome"]
         emit(msg)
-        if text_only and event.get("notice"):
-            emit({"type": "transcript", "role": "assistant", "interim": True, "text": event["notice"]})
 
     speaker = None if text_only else Speaker(emit)
 

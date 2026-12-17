@@ -365,9 +365,11 @@ def test_pending_booking(monkeypatch, airline, case, language, mode, draining_br
             "lage": {"meldungen": []},
         }[path])
 
+    monkeypatch.setattr(hotline, "NOTICE_AFTER", .005)
+
     async def wait(_, seconds):
         clock.return_value += seconds
-        await asyncio.sleep(0)
+        await asyncio.sleep(.02 if len(reads) == 1 else 0)
 
     monkeypatch.setattr(api.Partner, "_wait", wait)
     _, constructor = airline
@@ -485,12 +487,8 @@ def test_pending_booking(monkeypatch, airline, case, language, mode, draining_br
             feed = [e for e in events if e["type"] == "tool"]
             final = "success" if success else "unconfirmed"
             assert [e["status"] for e in feed] == ["started", "processing", final]
-            if voice:
-                assert notices == [(expected, 0)] and not any(e.get("interim") for e in events)
-            else:
-                assert [e["text"] for e in events if e.get("interim")] == [expected]
-                notice = next(i for i, e in enumerate(events) if e.get("interim"))
-                assert events.index(feed[1]) < notice < events.index(feed[2])
+            assert not any(e.get("interim") for e in events)
+            assert notices == ([(expected, 1)] if voice else [])
             if success:
                 assert feed[-1]["outcome"] == action
                 if rail:
