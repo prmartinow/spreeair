@@ -315,7 +315,7 @@ def _queue_packet(packets, msg):
 
 
 async def bridge(socket, factory, *, allow_writes=False, limit=270, text_only=False,
-                 language="en"):
+                 language="en", resume_question=None, save_question=None):
     """One bounded, private session per connection. Never log messages or raw errors."""
     mic = None if text_only else Microphone()
     packets = asyncio.Queue(maxsize=100)
@@ -381,6 +381,8 @@ async def bridge(socket, factory, *, allow_writes=False, limit=270, text_only=Fa
     try:
         # English is the default. Only an explicit German selection changes the opening.
         chosen = {"language": "de"} if language == "de" else {}
+        if resume_question is not None:
+            chosen["resume_question"] = resume_question
         if text_only:
             session, agent = factory(allow_writes=allow_writes, on_tool=tool, text_only=True,
                                      **chosen)
@@ -449,8 +451,12 @@ async def bridge(socket, factory, *, allow_writes=False, limit=270, text_only=Fa
                 and socket.application_state == WebSocketState.CONNECTED):
             with suppress(Exception):
                 async with asyncio.timeout(1):
-                    await socket.send_json({"type": "error", "message": error} if error else
-                                           {"type": "idle" if paused else "end"})
+                    ending = {"type": "idle" if paused else "end"}
+                    if error:
+                        ending = {"type": "error", "message": error}
+                    elif paused and save_question and agent.resume_question:
+                        ending["questionId"] = save_question(agent.resume_question)
+                    await socket.send_json(ending)
         if speaker is not None:
             speaker.clear_buffer()
         for resource in (session, agent):

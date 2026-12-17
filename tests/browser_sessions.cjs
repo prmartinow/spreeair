@@ -105,7 +105,7 @@ async function caller(browser, chat) {
       await page.fill("#chatInput", text);
       await page.click("#sendChat");
     } else {
-      const inputs = ["Klara Müller", "1971", "Leipzig", "Bremen", "Train please", "Yes, please", "SPR 21"];
+      const inputs = ["Klara Müller", "1971", "Leipzig", "Bremen", "Train please", "Yes, please", "SPR 21", "Help"];
       const marker = inputs.indexOf(text) + 1;
       assert(marker);
       await page.evaluate(n => { mic.offset.value = n / 16; }, marker);
@@ -121,8 +121,19 @@ async function caller(browser, chat) {
 
 async function simultaneous(browser, scenario) {
   const a = await caller(browser, false);
-  const b = await caller(browser, scenario !== "voices");
+  const b = await caller(browser, !["voices", "question"].includes(scenario));
   const both = (fn) => Promise.all([fn(a), fn(b)]);
+  if (scenario === "question") {
+    // One caller is mid-conversation. The other only heard the opening greeting.
+    await a.turn("Help", "I can look into that. What is your full name?");
+    await a.page.evaluate(() => { mic.offset.value = 0; });
+    await both(c => c.page.waitForSelector("#resume:visible", {timeout: 12500}));
+    await both(c => c.page.click("#resume"));
+    await both(c => c.page.waitForSelector("#mute:enabled"));
+    await both(c => c.turn("Klara Müller", "Birth year?"));
+    await both(c => c.page.click("#hangup"));
+    return;
+  }
   await both(c => c.turn("Klara Müller", "Birth year?"));
   await both(c => c.turn("1971", "Your town?"));
   await both(async c => assert.doesNotMatch(await c.history(), /Leipzig|Bremen|SPR 21|P-[12]/));
@@ -153,6 +164,7 @@ async function simultaneous(browser, scenario) {
     assert.equal(await b.page.inputValue("#chatInput"), "Yes, please");
     assert(await b.page.isDisabled("#sendChat"));
     await b.page.selectOption("#language", "de");
+    const previous = await b.history();
     assert.equal(await b.page.innerText("#resume"), "Fortsetzen");
     await both(c => c.page.click("#resume"));
     await a.page.waitForSelector("#mute:enabled");
@@ -160,6 +172,7 @@ async function simultaneous(browser, scenario) {
     await b.page.waitForSelector("#chatInput:enabled");
     assert.equal(await b.page.inputValue("#chatInput"), "Yes, please");
     assert((await b.history()).includes(question));
+    assert.equal(await b.history(), previous);
     assert.equal(await b.page.innerText("#bookOffer"), "–");
     // Neither the draft nor a later yes can approve the old session's offer.
     await b.page.click("#sendChat");

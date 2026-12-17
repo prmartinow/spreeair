@@ -306,6 +306,7 @@ async function exercise(browser, viewport) {
   assert.equal(await page.inputValue("#chatInput"), "Keep this draft");
   await page.click("#resume");
   await wait(() => calls.length === 5);
+  assert.match(calls.at(-1).ws.url(), /\/api\/chat\/en\/resume$/);
   send({type: "error", message: "Alle Leitungen sind belegt. Bitte gleich erneut versuchen."});
   await page.waitForSelector("#resume");
   assert.equal(await page.inputValue("#chatInput"), "Keep this draft");

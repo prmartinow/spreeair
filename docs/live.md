@@ -13,7 +13,9 @@ The status above the controls shows whether changes are enabled. **Nur Auskunft*
 
 After 10 seconds without activity the server ends the provider session and releases the connection. The browser stops the microphone and shows **Resume** or **Fortsetzen**. Detected speech, assistant audio, sent messages and actual edits to a chat draft count as activity. Typing sends a rate-limited signal without draft contents. Silence and open tabs do not keep the connection alive. An airline request in progress, including a delayed booking check, finishes before the idle clock can expire.
 
-Resume opens a new connection in the same mode. The visible history and unsent draft stay in that tab only. The new agent has no previous conversation history. It must reverify the passenger and check any offer again. No message, approval or booking is replayed. Resuming uses the standard login, start limits and call duration. Closing or reloading the tab loses local history. A login that has expired needs a new sign-in.
+Resume opens a new connection in the same mode without another greeting. Voice starts listening silently unless the assistant finished asking a follow-up question and the caller has yet to answer. In that case the assistant repeats just the final question. An interrupted reply, a greeting or an expired booking proposal stays silent. Chat keeps the existing transcript and draft without adding a welcome message.
+
+The server keeps only the pending voice question in memory for up to 15 minutes or until login expiry, whichever comes first. The same signed-in tab returns a one-use random handle when reconnecting. A missing or expired handle resumes silently. The new agent has no other conversation history and must reverify the passenger and check offers again. No user message, approval or booking is replayed. Standard start limits and call duration still apply. Closing or reloading the tab loses local history. An expired login requires a new sign-in.
 
 ## How it works
 

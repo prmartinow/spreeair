@@ -60,7 +60,7 @@ def test_language_across_sign_in(browser_run):
     browser_run(make_app(None, None), "language")
 
 
-@pytest.mark.parametrize("case", ["voices", "mixed", "tie", "pending", "idle"])
+@pytest.mark.parametrize("case", ["voices", "mixed", "tie", "pending", "idle", "question"])
 def test_concurrent_namesakes(monkeypatch, browser_run, case):
     """Only the model and airline transport are scripted. Browser and agent are real."""
     import asyncio
@@ -117,6 +117,8 @@ def test_concurrent_namesakes(monkeypatch, browser_run, case):
         "SPR 21": ("verifiziere", {"geburtsjahr": 1971, "wohnort": "Leipzig", "ursprungsflug": "SPR 21"}),
     }
 
+    inputs["Help"] = ("regeln", {})
+
     async def question(session, text, trigger):
         tool, args = inputs[text]
         if tool == "bestaetigen":
@@ -159,6 +161,8 @@ def test_concurrent_namesakes(monkeypatch, browser_run, case):
             "fehler": "Human review available",
             "unklar": "Still unresolved",
         }[status]
+        if case == "question" and status == "ok":
+            line = "I can look into that. What is your full name?"
         turn = int(call_id) + 1
         rt = session._listener
         await rt.on_response_begin(turn)
@@ -170,14 +174,21 @@ def test_concurrent_namesakes(monkeypatch, browser_run, case):
 
     monkeypatch.setattr(DeepslateSession, "start", Mock())
     monkeypatch.setattr(DeepslateSession, "initialize", AsyncMock())
-    monkeypatch.setattr(DeepslateSession, "send_direct_speech", AsyncMock())
+    speech = AsyncMock()
+    monkeypatch.setattr(DeepslateSession, "send_direct_speech", speech)
     monkeypatch.setattr(DeepslateSession, "send_audio", microphone)
     monkeypatch.setattr(DeepslateSession, "send_text", question)
     monkeypatch.setattr(DeepslateSession, "send_tool_response", result)
     factory = partial(hotline.create_session, coordinator=shared)
     browser_run(make_app(bridge, factory, writable=True), case)
-    if case == "idle":
+    if case == "question":
+        assert not approvals and not desk.posts
+        assert [call.args[0] for call in speech.await_args_list] == [
+            hotline.GREETING, hotline.GREETING, "What is your full name?",
+        ]
+    elif case == "idle":
         assert len(approvals) == 1 and not desk.posts
+        speech.assert_awaited_once_with(hotline.GREETING, True, False)
     elif case == "tie":
         assert not approvals and not desk.posts
     else:

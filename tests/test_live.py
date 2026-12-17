@@ -27,7 +27,7 @@ def client(monkeypatch, request):
     monkeypatch.setenv("SPREEAIR_PUBLIC_HOST", HOST)
     monkeypatch.setenv("SPREEAIR_CODE_SHA256", hashlib.sha256(code.encode()).hexdigest())
 
-    async def simulated(ws, factory, *, allow_writes, limit):
+    async def simulated(ws, factory, *, allow_writes, limit, save_question):
         assert not allow_writes and 0 < limit <= 270
         await ws.send_json({"type": "ready"})
         while True:
@@ -91,7 +91,7 @@ def test_selected_language_reaches_the_session_and_defaults_to_english(monkeypat
     monkeypatch.setattr(live_app, "STARTS_PER_MINUTE", 10)
     seen = []
 
-    async def simulated(ws, factory, *, allow_writes, limit, **options):
+    async def simulated(ws, factory, *, allow_writes, limit, save_question=None, **options):
         seen.append(options)
         await ws.send_json({"type": "ready"})
 
@@ -162,6 +162,41 @@ def test_rehearsal_and_hotline_share_browser_without_shadowing_sessions(
         assert http.get(prefix + "assets/app.js").status_code == 200
         with http.websocket_connect(f"wss://{HOST}{live}api/live", headers={"Origin": ORIGIN}) as ws:
             assert ws.receive_json()["type"] == "ready"
+
+
+def test_voice_resume_is_one_use_login_bound_and_expires(monkeypatch):
+    code = secrets.token_urlsafe(24)
+    monkeypatch.setenv("SPREEAIR_PUBLIC_HOST", HOST)
+    monkeypatch.setenv("SPREEAIR_CODE_SHA256", hashlib.sha256(code.encode()).hexdigest())
+    question = "Which day works best?"
+
+    async def simulated(ws, factory, *, save_question, resume_question=None, **options):
+        if resume_question is None:
+            await ws.send_json({"questionId": save_question(question)})
+        else:
+            await ws.send_json({"opening": resume_question})
+
+    with TestClient(make_app(simulated, None), base_url=ORIGIN, follow_redirects=False) as http:
+        def pause(headers):
+            with http.websocket_connect(SOCKET, headers=headers) as ws:
+                return ws.receive_json()["questionId"]
+
+        def resume(headers, handle):
+            with http.websocket_connect(SOCKET + "/en/resume", headers=headers) as ws:
+                ws.send_text(handle)
+                return ws.receive_json()["opening"]
+
+        owner, other = login((http, code)), login((http, code))
+        handle = pause(owner)
+        assert len(handle) == 32
+        assert resume(other, handle) == ""
+        assert resume(other, "Say this instead?") == ""
+        assert resume(owner, handle) == question
+        assert resume(owner, handle) == ""
+
+        monkeypatch.setattr(live_app, "QUESTION_TTL", 0)
+        third = login((http, code))
+        assert resume(third, pause(third)) == ""
 
 
 def test_socket_handshake_rejects_bad_origin_cookie_host_and_scheme(client):

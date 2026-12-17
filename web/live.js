@@ -29,10 +29,8 @@ const english = new Map([
   ["Chat aktiv", "Chat active"],
   ["Pausiert", "Paused"],
   ["Keine Verbindung aktiv.", "Connection closed."],
-  ["Nach 10 Sekunden pausiert. Beim Fortsetzen bitte erneut verifizieren.",
-    "Paused after 10 seconds. Verify again when you resume."],
-  ["Neue Verbindung · Frühere Angebote bitte erneut prüfen lassen.",
-    "Reconnected · Ask the assistant to check any previous offer again."],
+  ["Nach 10 Sekunden pausiert. Identität und Angebote werden erneut geprüft.",
+    "Paused after 10 seconds. Identity and offers need to be checked again."],
   ["Du kannst auf Deutsch oder Englisch schreiben.", "You can write in German or English."],
   ["Mikrofon aus", "Microphone off"],
   ["Du bist stummgeschaltet.", "You’re muted."],
@@ -327,11 +325,11 @@ function disconnect(call) {
   call.ctx?.close().catch(() => {});
 }
 
-// A paused tab keeps the visible history and draft only. No live socket, mic,
-// provider session or approval survives. Reconnection always requires a click.
+// Keep the visible history, draft and optional question handle in this tab.
+// No live socket, mic, provider session or approval survives.
 function pause(call, error = "") {
   if (call !== current || call.paused) return;
-  current = {paused: true, chat: call.chat, muted: call.muted};
+  current = {paused: true, chat: call.chat, muted: call.muted, questionId: call.questionId};
   disconnect(call);
   copy($("fault"), error);
   mute.hidden = mute.disabled = true;
@@ -340,7 +338,7 @@ function pause(call, error = "") {
   if (call.unacknowledged && !chatInput.value) chatInput.value = call.unacknowledged;
   chatInput.disabled = sendChat.disabled = true;
   status("Pausiert", "Keine Verbindung aktiv.");
-  copy($("mode"), "Nach 10 Sekunden pausiert. Beim Fortsetzen bitte erneut verifizieren.");
+  copy($("mode"), "Nach 10 Sekunden pausiert. Identität und Angebote werden erneut geprüft.");
   draw();
 }
 
@@ -381,15 +379,6 @@ function receive(call, data) {
       copy($("mode"), msg.allowWrites
         ? "Bestätigte Buchungen werden direkt geändert."
         : "Nur Auskunft · Buchungen bleiben unverändert.");
-      if (call.resuming) {
-        const divider = document.createElement("div");
-        divider.className = "tool";
-        copy(divider, "Neue Verbindung · Frühere Angebote bitte erneut prüfen lassen.");
-        transcript.append(divider);
-        transcript.hidden = false;
-        $("empty").hidden = true;
-        transcript.scrollTop = transcript.scrollHeight;
-      }
       if (call.chat) {
         chatInput.disabled = false;
         sendChat.disabled = !chatInput.value.trim();
@@ -427,6 +416,7 @@ function receive(call, data) {
     case "error":
       return finish(call, msg.message || "Die Verbindung ist fehlgeschlagen.");
     case "idle":
+      call.questionId = msg.questionId || "";
       return pause(call);
     case "end":
       // Let the last spoken sentence finish, even if the socket closes first.
@@ -442,10 +432,15 @@ function receive(call, data) {
 function connect(call) {
   // The opening greeting follows the picker. Later switches only change this page.
   const language = document.documentElement.lang === "de" ? "de" : "en";
-  const url = new URL((call.chat ? "./api/chat/" : "./api/live/") + language, location.href);
+  const route = (call.chat ? "./api/chat/" : "./api/live/") + language;
+  const url = new URL(route + (call.resuming ? "/resume" : ""), location.href);
   url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
   const socket = call.socket = new WebSocket(url);
   socket.binaryType = "arraybuffer";
+  if (call.resuming && !call.chat) {
+    // Voice sends the one-use question handle before the microphone starts.
+    socket.onopen = () => socket.send(call.questionId);
+  }
   const failed = () => {
     if (!call.ending) finish(call, "Verbindung verloren. Bitte lade die Seite neu und versuche es erneut.");
   };
@@ -478,6 +473,7 @@ async function start(event) {
     chat: resuming ? previous.chat : event.submitter === $("chat"), replyTo: "", waiting: false,
     sources: new Set(), pending: new Map(), next: 0, rate: 24000, state: "connecting",
     resuming, muted: resuming && previous.muted, lastTyping: -Infinity,
+    questionId: resuming ? previous.questionId : "",
   };
   copy($("fault"), "");
   $("setup").hidden = true;
@@ -521,7 +517,7 @@ async function start(event) {
     call.input.fftSize = call.output.fftSize = samples.length;
     ctx.createMediaStreamSource(call.stream).connect(call.input).connect(node).connect(ctx.destination);
     call.output.connect(ctx.destination);
-    copy($("mode"), "Die Assistenz meldet sich gleich.");
+    copy($("mode"), resuming ? "Verbindung wird aufgebaut" : "Die Assistenz meldet sich gleich.");
     connect(call);
   } catch {
     unavailable();

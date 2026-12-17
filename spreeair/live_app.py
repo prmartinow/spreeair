@@ -1,5 +1,6 @@
 """Authenticated voice and text access to the competition airline."""
 
+import asyncio
 import logging
 import os
 from collections import deque
@@ -7,6 +8,7 @@ from contextlib import suppress
 from functools import partial
 from hashlib import sha256
 from pathlib import Path
+from secrets import token_urlsafe
 from time import monotonic
 
 from fastapi import FastAPI, Request, WebSocket
@@ -17,6 +19,7 @@ from starlette.websockets import WebSocketDisconnect, WebSocketState
 from .access import LOGIN, configured_gate
 
 STARTS_PER_MINUTE = 3
+QUESTION_TTL = 15 * 60
 WEB = Path(__file__).resolve().parents[1] / "web"
 ASSETS = {"language.js", "live.js", "live.css", "processor.js", "style.css", "mark.svg", "dm-sans.woff2"}
 LANGUAGE = (WEB / "language.js").read_text(encoding="utf-8")
@@ -78,6 +81,16 @@ def make_app(run, factory, *, writable=False):
     capacity = int(configured)
     active = 0
     starts = deque()
+    # One opaque handle per paused tab. Only a short assistant question is retained.
+    questions = {}
+
+    def save_question(login, expiry, question):
+        key = (login, token_urlsafe(24))
+        deadline = min(expiry, monotonic() + QUESTION_TTL)
+        questions[key] = (deadline, question)
+        asyncio.get_running_loop().call_later(deadline - monotonic(), questions.pop, key, None)
+        return key[1]
+
     app.middleware("http")(gate)
 
     @app.middleware("http")
@@ -113,6 +126,10 @@ def make_app(run, factory, *, writable=False):
     @app.websocket("/live/api/chat/en")
     @app.websocket("/live/api/live/de")
     @app.websocket("/live/api/chat/de")
+    @app.websocket("/live/api/live/en/resume")
+    @app.websocket("/live/api/live/de/resume")
+    @app.websocket("/live/api/chat/en/resume")
+    @app.websocket("/live/api/chat/de/resume")
     async def connect(socket: WebSocket):
         nonlocal active
         # Starlette's HTTP middleware does not run on a WebSocket handshake.
@@ -148,13 +165,40 @@ def make_app(run, factory, *, writable=False):
         starts.append((now, login))
         active += 1
         try:
-            limit = min(270, expiry - now)
-            # Pass only what differs from a plain English voice call.
+            path = socket.url.path.removesuffix("/resume")
+            chat = path.startswith("/live/api/chat")
             options = {}
-            if socket.url.path.startswith("/live/api/chat"):
+            if chat:
                 options["text_only"] = True
-            if socket.url.path.endswith("/de"):
+            else:
+                options["save_question"] = partial(save_question, login, expiry)
+            if path.endswith("/de"):
                 options["language"] = "de"
+            if path != socket.url.path:
+                # The browser can return a handle, never text for the agent to speak.
+                # Keep handles out of URLs and consume only after admission.
+                question = ""
+                if not chat:
+                    try:
+                        async with asyncio.timeout(3):
+                            frame = await socket.receive()
+                    except TimeoutError:
+                        await socket.close(code=1008)
+                        return
+                    if frame["type"] == "websocket.disconnect":
+                        return
+                    handle = frame.get("text")
+                    if not isinstance(handle, str) or len(handle) > 32:
+                        await socket.close(code=1008)
+                        return
+                    deadline, saved = questions.pop((login, handle), (0, ""))
+                    if monotonic() < deadline:
+                        question = saved
+                options["resume_question"] = question
+            limit = min(270, expiry - monotonic())
+            if limit <= 0:
+                await socket.close(code=1008)
+                return
             await run(socket, factory, allow_writes=writable, limit=limit, **options)
         finally:
             active -= 1
