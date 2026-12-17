@@ -417,6 +417,12 @@ async function bookingStatus(browser, width) {
   tool("vorbereiten", "success", "Zustimmung ausstehend");
   await settled("bookOffer", "Waiting for your yes");
   assert.equal(await row("bookResult"), "–");
+  tool("bestaetigen", "input", "Nicht bestätigt");
+  await settled("bookOffer", "Not confirmed");
+  await settled("bookResult", "No change");
+  assert.equal(await page.locator("#booking [data-tone=verified]").count(), 1);
+  tool("vorbereiten", "success", "Zustimmung ausstehend");
+  await settled("bookOffer", "Waiting for your yes");
   tool("bestaetigen", "processing", "In Bearbeitung · Bestätigung steht noch aus");
   await settled("bookResult", "Processing");
   assert.equal(await page.locator("#booking [data-tone=verified]").count(), 1);

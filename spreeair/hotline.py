@@ -86,9 +86,11 @@ unerwünschten Angebote. Ärger oder der Wunsch nach einem Menschen ist keine Zu
 Wenn der Rückruf nur eine Alternative ist, erwähne ihn als Aussage, ohne Frage:
 „Heute gibt es keinen Ersatzflug mehr. Ich kann einen Rückruf anbieten.“
 „There are no more flights today. I can arrange a callback.“
+Im selben Zug wie die Flugsuche keinen Rückruf vorbereiten. Erst das Ergebnis nennen,
+die Option als Aussage anbieten und warten. Bei status=option keine Frage stellen.
 Nie vorab nach Zustimmung fragen. Die einzige Rückruffrage ist frage oder frage_en aus
-vorbereiten. Bei ausdrücklichem Wunsch nach Identitätsprüfung direkt und still vorbereiten
-mit Grund und knapper Zusammenfassung aufrufen.
+vorbereiten. Bei einem Rückrufwunsch nach erfolgreicher Identitätsprüfung direkt und still
+vorbereiten mit Grund und knapper Zusammenfassung aufrufen.
 Nur für den Rückruf relevante Fakten: Problem, Ziel, Einschränkungen, Versuche, bestätigte
 Ergebnisse und offene Punkte. Keine Gesprächsmitschrift. Bei ungeklärtem Vorgang vor einer
 erneuten Buchung den Stand prüfen lassen. Eine Rückruffrage genügt. Bei Nein nichts anfordern.
@@ -315,6 +317,7 @@ class Hotline(Agent):
         self._state_lock = asyncio.Lock()
         self._closed = False
         self._phase = "idle"
+        self._flight_turn: asyncio.Event | None = None
         self._callback_stopped: asyncio.Event | None = None
         self._action = ""
         self._question = ""
@@ -457,7 +460,7 @@ class Hotline(Agent):
             status = "unconfirmed"
         elif result in {"suche_pausiert", "pruefung_pausiert"}:
             status = "paused"
-        elif result in {"name_noetig", "name_pruefen"}:
+        elif result in {"name_noetig", "name_pruefen", "freigabe_fehlt"}:
             status = "input"
         elif result in {"fehler", "unklar", "nur_lesen"}:
             status = "error"
@@ -477,6 +480,7 @@ class Hotline(Agent):
             "ursprungsflug_noetig": "Ursprüngliche Flugnummer benötigt",
             "bestaetigung_noetig": "Zustimmung ausstehend",
             "abgebrochen": "Vorschlag verworfen",
+            "freigabe_fehlt": "Nicht bestätigt",
             "erfolg": "Änderung von SpreeAir bestätigt",
         }.get(result, f"{label} abgeschlossen")
         try:
@@ -493,16 +497,31 @@ class Hotline(Agent):
         # Public reads must never change identity or consent.
         if name in PUBLIC_LOOKUPS:
             return await self._invoke(name, operation, *args)
+        turn = self._transcribed
         async with self._state_lock:
-            if name == "vorbereiten" and args[0] == "rueckruf" and self._callback_stopped:
-                text = await self._turn_text()
-                if self._callback_stopped is self._transcribed or not text or not requests_callback(text):
+            if name == "vorbereiten" and args[0] == "rueckruf":
+                # Keep the flight answer separate from the exact consent question.
+                # A fallback is not a request, even if the model calls prepare early.
+                if turn is not self._transcribed or self._closed:
                     return CALLBACK_STOP
+                if self._callback_stopped:
+                    text = await self._turn_text()
+                    if self._callback_stopped is turn or not text or not requests_callback(text):
+                        return CALLBACK_STOP
+                if self._flight_turn is turn:
+                    return json.dumps({
+                        "status": "option",
+                        "hinweis": "Nur das Flugergebnis nennen und den Rückruf als Möglichkeit "
+                                   "erwähnen. Keine Frage stellen. Auf den Gast warten.",
+                    }, ensure_ascii=False)
                 self._callback_stopped = None
             if name in {"passagier", "fluege", "flug"} and not self._verified:
                 return json.dumps({"status": "fehler", "hinweis":
                                    "Erst Identität prüfen. Nur die nächste fehlende Angabe erfragen."})
+            if name in {"fluege", "flug"}:
+                self._flight_turn = turn
             if name in {"suche", "verifiziere"} and self._verified:
+                self._flight_turn = None
                 await self._set_access(False)
             self._phase = "idle"
             if name in {"suche", "verifiziere", "vorbereiten"}:
@@ -649,6 +668,18 @@ class Hotline(Agent):
                 "status": "fehler",
                 "hinweis": "Schon übermittelt. Nur das erste Ergebnis verwenden. Nicht erneut bestätigen.",
             }, ensure_ascii=False)
+        # A caller requesting the fallback after a search has not yet heard
+        # a consent question. Redirect an early confirm without sending anything.
+        if (bestaetigt and not proposal and not self._proposal and self._verified
+                and self._flight_turn and turn is not self._flight_turn
+                and turn is self._transcribed and not self._closed):
+            text = await self._turn_text()
+            if text and requests_callback(text):
+                return json.dumps({
+                    "status": "anfrage",
+                    "hinweis": "Nur ein Rückrufwunsch. Jetzt still vorbereiten für rueckruf "
+                               "aufrufen und nur die zurückgegebene Frage stellen.",
+                }, ensure_ascii=False)
         # Opal can request this tool just before the final transcript arrives.
         if proposal and bestaetigt and self._phase == "answered":
             try:
@@ -665,7 +696,7 @@ class Hotline(Agent):
                 self._phase = "idle"
                 self._proposal = None
                 self._callback_stopped = turn
-                await self._progress("bestaetigen", "abgebrochen")
+                await self._progress("bestaetigen", "freigabe_fehlt")
                 return CALLBACK_STOP
             await self._progress("bestaetigen", "fehler")
             return json.dumps({

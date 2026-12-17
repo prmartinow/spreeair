@@ -466,6 +466,44 @@ class TestHotline(IsolatedAsyncioTestCase):
             assert json.loads(await self.agent.bestaetigen(True))["status"] == "fehler"
         self.partner.bestaetigen.assert_not_awaited()
 
+    async def test_zurich_search_cannot_bundle_an_unrequested_callback(self):
+        def say(text):
+            self.speech("listening", "speaking")
+            self.transcribe(text)
+            self.speech("speaking", "listening")
+
+        async def prepare():
+            return json.loads(await self.agent.vorbereiten(
+                "rueckruf", grund="Zürich", zusammenfassung="Kein freier Ersatzflug verfügbar.",
+            ))
+
+        self.partner.verifiziere.return_value = {"status": "ok"}
+        self.partner.fluege.return_value = {"status": "ok", "fluege": []}
+        say("Mein Geburtsjahr ist 1985.")
+        await self.agent.verifiziere(1985)
+        await self.agent.fluege()
+        result = await prepare()
+        assert result["status"] == "option" and "frage" not in result
+        self.partner.vorbereiten.assert_not_awaited()
+        self.question = "Kein Flug verfügbar. Ich kann einen Rückruf anbieten."
+        self.readback()
+        say("Können Sie bitte einen Rückruf organisieren?")
+        # Opal mistook the request for permission to submit in the voice rehearsal.
+        early = json.loads(await self.agent.bestaetigen(True))
+        assert early["status"] == "anfrage" and "vorbereiten" in early["hinweis"]
+        self.partner.bestaetigen.assert_not_awaited()
+        self.question = "Soll ich für Sie einen Rückruf durch SpreeAir anfordern?"
+        self.partner.vorbereiten.return_value = {
+            "status": "bestaetigung_noetig", "frage": self.question, "vorschlag_id": "once",
+        }
+        assert (await prepare())["frage"] == self.question
+        self.partner.bestaetigen.assert_not_awaited()
+        self.readback()
+        say("Ja, ja, mach mal.")
+        self.partner.bestaetigen.return_value = {"status": "erfolg", "aktion": "rueckruf"}
+        assert json.loads(await self.agent.bestaetigen(True))["status"] == "erfolg"
+        self.partner.bestaetigen.assert_awaited_once_with("once", True, still_confirmed=ANY)
+
     async def test_callback_loop_needs_a_fresh_request_and_then_separate_consent(self):
         self.question = "Soll ich für Sie einen Rückruf durch SpreeAir anfordern?"
         self.partner.vorbereiten.return_value = {

@@ -245,6 +245,9 @@ function updateBooking({name, status, text, outcome}) {
     if (status === "success" && outcomes.has(outcome)) {
       setBooking("bookOffer", "–");
       setBooking("bookResult", "✓ " + outcomes.get(outcome), "verified");
+    } else if (status === "input") {
+      setBooking("bookOffer", "Nicht bestätigt");
+      setBooking("bookResult", "Keine Änderung");
     } else if (text === "Vorschlag verworfen") {
       setBooking("bookOffer", "Abgelehnt");
       setBooking("bookResult", "Keine Änderung");
