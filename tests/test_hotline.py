@@ -43,7 +43,7 @@ class TestHotline(IsolatedAsyncioTestCase):
         self.factory.assert_called_once_with("team", allow_writes=True, coordinator=None)
         tools = self.agent.realtime_llm_session.tools.function_tools
         assert set(tools) == {
-            "suche", "verifiziere", "passagier", "regeln", "lage", "flug", "fluege",
+            "suche", "verifiziere", "regeln", "lage",
             "vorbereiten", "bestaetigen",
         }
         opts = self.session.llm._opts
@@ -169,6 +169,43 @@ class TestHotline(IsolatedAsyncioTestCase):
         assert [e["status"] for e in events] == ["started", "success"] * len(cases)
         for private in ("Müller", "Klara", "1971", "Leipzig", "SPR 21", "F-23", "Gespräch"):
             assert private not in str(events)
+
+    async def test_flight_tools_follow_verified_identity(self):
+        names = {"passagier", "fluege", "flug"}
+        rt = self.agent.realtime_llm_session
+        assert names.isdisjoint(rt.tools.function_tools)
+        assert json.loads(await self.agent.fluege())["status"] == "fehler"
+        self.partner.fluege.assert_not_awaited()
+        self.partner.verifiziere.return_value = {"status": "ok"}
+        await self.agent.verifiziere(1987)
+        assert names <= rt.tools.function_tools.keys()
+        self.partner.suche.return_value = {"status": "geburtsjahr_noetig"}
+        await self.agent.suche("Jones", "Pat")
+        assert names.isdisjoint(rt.tools.function_tools)
+        assert json.loads(await self.agent.flug("F-23"))["status"] == "fehler"
+        self.partner.flug.assert_not_awaited()
+
+    async def test_final_voice_name_can_arrive_after_tool_arguments(self):
+        self.partner.suche.return_value = {"status": "geburtsjahr_noetig"}
+        self.speech("listening", "speaking")
+        self.speech("speaking", "listening")
+        task = asyncio.create_task(self.agent.suche("Schmit", "Thomas"))
+        await asyncio.sleep(0)
+        self.partner.suche.assert_not_awaited()
+        self.transcribe("Thomas Schmidt.")
+        await task
+        self.partner.suche.assert_awaited_once_with("Schmidt", "Thomas")
+        self.speech("listening", "speaking")
+        self.transcribe("My name is Thomas Jones.")
+        await self.agent.suche("Jones", "Tomas")
+        self.partner.suche.assert_awaited_with("Jones", "Thomas")
+
+    async def test_name_correction_does_not_guess_from_unrelated_words(self):
+        for text in ("Thomas bitte", "Thomas Schmidt or Jones", "Tomas Schmidt", "Elena Schmidt"):
+            assert hotline._spoken_names(text, "Schmit", "Thomas") == ("Schmit", "Thomas")
+        assert hotline._spoken_names("Äh, ich bin Thomas Schmidt.", "Schmit", "Thomas") == (
+            "Schmidt", "Thomas",
+        )
 
     async def test_unresolved_names_request_a_detail_without_disclosing_matches(self):
         for status, label in [

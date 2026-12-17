@@ -229,6 +229,33 @@ def _typed_names(text: str, surname: str, given: str) -> tuple[str, str]:
     return surname, given
 
 
+def _spoken_names(text: str, surname: str, given: str) -> tuple[str, str]:
+    """Recover a spelling lost between final ASR and the tool call. Never guess a record."""
+    text = normalize("NFC", text.strip(" ,.!"))
+    match = re.fullmatch(
+        r"(?:(?:ähm?|uh|um|ja|yes)[,\s]+)?"
+        r"(?:(?:ich heiße|ich bin|mein name ist|my name is|i am|i'm)\s+)?"
+        r"([^\W\d_]+(?:[-'’][^\W\d_]+)*)\s+([^\W\d_]+(?:[-'’][^\W\d_]+)*)",
+        text, re.I,
+    )
+    def close(a, b):
+        a, b = sorted((a.casefold(), b.casefold()), key=len)
+        if a == b:
+            return True
+        if len(a) < 3 or len(b) - len(a) > 1:
+            return False
+        # One inserted, missing or substituted letter. No directory-wide fuzzy search.
+        offset = next((i for i, pair in enumerate(zip(a, b)) if pair[0] != pair[1]), len(a))
+        return a[offset + (len(a) == len(b)):] == b[offset + 1:]
+
+    if match:
+        first, last = match.groups()
+        if ((first.casefold() == given.casefold() and close(last, surname)) or
+                (last.casefold() == surname.casefold() and close(first, given))):
+            return last, first
+    return surname, given
+
+
 def _last_question(text: str) -> str:
     """Only repeat the final question, never a preceding explanation or greeting."""
     text = text.strip()
@@ -267,8 +294,20 @@ class Hotline(Agent):
         self._question_id = None
         self._reply = ""
         self._transcribed = asyncio.Event()
+        self._voice_text = ""
+        self._voice_final = None
+        self._all_tools = self.tools
+        self._verified = False
+
+    async def _set_access(self, verified: bool) -> None:
+        self._verified = verified
+        tools = self._all_tools if verified else [
+            tool for tool in self._all_tools if tool.id not in {"passagier", "fluege", "flug"}
+        ]
+        await self.update_tools(tools)
 
     async def on_enter(self) -> None:
+        await self._set_access(False)
         self.session.on("conversation_item_added", self._message)
         if self._chat:
             return
@@ -339,6 +378,9 @@ class Hotline(Agent):
     def _transcript(self, event: UserInputTranscribedEvent) -> None:
         if event.is_final and event.transcript.strip():
             self.resume_question = ""
+            self._voice_text = (self._voice_text + " " + event.transcript).strip()
+            if self._voice_final is not None:
+                self._voice_final.set()
         if event.is_final and self._phase in {"replying", "answered"}:
             self._reply = (self._reply + " " + event.transcript).strip()
             self._transcribed.set()
@@ -347,6 +389,8 @@ class Hotline(Agent):
         # Bind the final transcript to a fresh turn after uninterrupted playout.
         if event.new_state == "speaking":
             self.resume_question = ""
+            self._voice_text = ""
+            self._voice_final = asyncio.Event()
             self._transcribed = asyncio.Event()
             self._reply = ""
             self._phase = "replying" if self._phase == "waiting" else "idle"
@@ -415,6 +459,11 @@ class Hotline(Agent):
         if name in PUBLIC_LOOKUPS:
             return await self._invoke(name, operation, *args)
         async with self._state_lock:
+            if name in {"passagier", "fluege", "flug"} and not self._verified:
+                return json.dumps({"status": "fehler", "hinweis":
+                                   "Erst Identität prüfen. Nur die nächste fehlende Angabe erfragen."})
+            if name in {"suche", "verifiziere"} and self._verified:
+                await self._set_access(False)
             self._phase = "idle"
             if name in {"suche", "verifiziere", "vorbereiten"}:
                 self._proposal = None
@@ -427,6 +476,8 @@ class Hotline(Agent):
         except Exception:
             # Never include transport errors, URLs, credentials or passenger data.
             result = {"status": "unklar", "hinweis": "Ergebnis unklar. Nicht erneut ausführen."}
+        if name == "verifiziere" and result["status"] == "ok" and not self._closed:
+            await self._set_access(True)
         if name == "suche" and result["status"] == "name_pruefen":
             if self._chat:
                 prompt = ("Bitte Vor- und Nachnamen wie auf der Buchung erneut eintippen."
@@ -462,6 +513,17 @@ class Hotline(Agent):
         """
         if self._chat:
             nachname, vorname = _typed_names(self._reply, nachname, vorname)
+        else:
+            # Opal may emit the tool arguments before the final voice transcript.
+            turn = self._voice_final
+            if turn is not None and not turn.is_set():
+                try:
+                    await asyncio.wait_for(turn.wait(), timeout=.8)
+                except TimeoutError:
+                    pass
+            if turn is not self._voice_final or self._closed:
+                return json.dumps({"status": "fehler", "hinweis": "Nur die neue Eingabe beachten."})
+            nachname, vorname = _spoken_names(self._voice_text, nachname, vorname)
         return await self._run("suche", self._partner.suche, nachname, vorname)
 
     @function_tool()

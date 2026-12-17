@@ -83,7 +83,7 @@ def test_chat_uses_opal_and_requires_a_reply_to_the_current_question(monkeypatch
             await agent.send_text("Welche Flüge gibt es?", "")
             send.assert_awaited_once_with("Welche Flüge gibt es?", trigger=TriggerMode.IMMEDIATE)
             rt = agent.realtime_llm_session
-            assert "fluege" in rt.tools.function_tools
+            assert "fluege" not in rt.tools.function_tools
 
             question = "Soll ich Sie kostenlos auf Flug SPR 23 nach München am 16.12.2026 um 19:30 Uhr umbuchen?"
             partner.vorbereiten.return_value = {
