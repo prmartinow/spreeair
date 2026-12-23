@@ -34,6 +34,66 @@ def tone(buf, hz):
     ) / len(samples)
 
 
+async def opal_socket(ws, captured, heard, completed):
+    from deepslate.core.proto import realtime_pb2 as pb
+
+    async def send(**fields):
+        await ws.send_bytes(pb.ClientBoundMessage(**fields).SerializeToString())
+
+    rate = 24000
+    async for message in ws:
+        item = pb.ServiceBoundMessage.FromString(message.data)
+        field = item.WhichOneof("payload")
+        if field == "initialize_session_request":
+            config = item.initialize_session_request
+            rate = config.input_audio_line.sample_rate
+            captured.append(config)
+            await send(session_ready={})
+        elif field == "reconfigure_session_request":
+            rate = item.reconfigure_session_request.input_audio_line.sample_rate or rate
+        elif field == "update_tool_definitions_request":
+            captured.append(item.update_tool_definitions_request)
+        elif field == "user_input" and not heard.is_set():
+            data = item.user_input.audio_data.data
+            if not data or tone(data, 400 * 24000 / rate) < 800:
+                continue
+            heard.set()
+            await send(
+                user_transcription_result={
+                    "text": "Baggage",
+                    "language": "en",
+                    "turn_id": 1,
+                }
+            )
+            await send(response_begin={"turn_id": 1})
+            await send(
+                tool_call_request={
+                    "id": "lookup1",
+                    "name": "public_lookup",
+                    "parameters": {"topic": "bags"},
+                    "turn_id": 1,
+                }
+            )
+            await send(response_end={"turn_id": 1})
+        elif field == "tool_call_response":
+            assert item.tool_call_response.id == "lookup1"
+            assert "23 kg" in item.tool_call_response.result
+            await send(response_begin={"turn_id": 2})
+            await send(model_text_fragment={"turn_id": 2, "text": "One bag"})
+            for _ in range(25):
+                await send(
+                    model_audio_chunk={
+                        "turn_id": 2,
+                        "audio": {"data": pcm(800, rate)},
+                    }
+                )
+                await asyncio.sleep(0.02)
+            await send(inference_complete={"turn_id": 2})
+            await send(response_end={"turn_id": 2})
+            completed.set()
+    return ws
+
+
 async def exercise(studio, kind):
     gpt = kind == GPT
     attempts = []
@@ -41,68 +101,6 @@ async def exercise(studio, kind):
     heard = asyncio.Event()
 
     completed = asyncio.Event()
-
-    async def opal_socket(ws):
-        from deepslate.core.proto import realtime_pb2 as pb
-
-        async def send(**fields):
-            await ws.send_bytes(pb.ClientBoundMessage(**fields).SerializeToString())
-
-        rate = 24000
-        async for message in ws:
-            item = pb.ServiceBoundMessage.FromString(message.data)
-            field = item.WhichOneof("payload")
-            if field == "initialize_session_request":
-                config = item.initialize_session_request
-                rate = config.input_audio_line.sample_rate
-                captured.append(config)
-                await send(session_ready={})
-            elif field == "reconfigure_session_request":
-                rate = (
-                    item.reconfigure_session_request.input_audio_line.sample_rate
-                    or rate
-                )
-            elif field == "update_tool_definitions_request":
-                captured.append(item.update_tool_definitions_request)
-            elif field == "user_input" and not heard.is_set():
-                data = item.user_input.audio_data.data
-                if not data or tone(data, 400 * 24000 / rate) < 800:
-                    continue
-                heard.set()
-                await send(
-                    user_transcription_result={
-                        "text": "Baggage",
-                        "language": "en",
-                        "turn_id": 1,
-                    }
-                )
-                await send(response_begin={"turn_id": 1})
-                await send(
-                    tool_call_request={
-                        "id": "lookup1",
-                        "name": "public_lookup",
-                        "parameters": {"topic": "bags"},
-                        "turn_id": 1,
-                    }
-                )
-                await send(response_end={"turn_id": 1})
-            elif field == "tool_call_response":
-                assert item.tool_call_response.id == "lookup1"
-                assert "23 kg" in item.tool_call_response.result
-                await send(response_begin={"turn_id": 2})
-                await send(model_text_fragment={"turn_id": 2, "text": "One bag"})
-                for _ in range(25):
-                    await send(
-                        model_audio_chunk={
-                            "turn_id": 2,
-                            "audio": {"data": pcm(800, rate)},
-                        }
-                    )
-                    await asyncio.sleep(0.02)
-                await send(inference_complete={"turn_id": 2})
-                await send(response_end={"turn_id": 2})
-                completed.set()
-        return ws
 
     async def phonic_socket(ws):
         captured.append(await ws.receive_json())
@@ -134,7 +132,7 @@ async def exercise(studio, kind):
         ws = web.WebSocketResponse()
         await ws.prepare(req)
         if kind == OPAL:
-            return await opal_socket(ws)
+            return await opal_socket(ws, captured, heard, completed)
         if kind == PHONIC:
             return await phonic_socket(ws)
         start = await ws.receive_json()

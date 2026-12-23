@@ -125,3 +125,52 @@ independent controller, effective provider evidence, an external cutoff,
 and a replay barrier outside the restored worker. Temporary process markers
 only cover a retained temporary directory. The simulated fence exercises
 closure while the worker is suspended, without changing shared infrastructure.
+
+## Named Opal worker
+
+The image selects `packaging/opal_profile.py` at build time as its only
+`worker_profile.py`. The receiver is `spreeair-speedair-opal-worker` and the
+explicit dispatch name is `spreeair-speedair-opal`. Launch with
+`python -m worker start` from `/app/recovery` on linux/amd64 as 10001:10001.
+Keep the Kubernetes service-account token unmounted. The local test controller
+supplies a separate disposable LiveKit worker token and the same closed-start
+lease and grant protocol described above. No OpenAI binding is needed.
+
+This profile accepts only the fixture's four dummy environment values for
+`DEEPSLATE_API_KEY`, `DEEPSLATE_VENDOR_ID`, `DEEPSLATE_ORGANIZATION_ID` and
+`DEEPSLATE_HOSTED_VOICE_ID`. Never project provider data into this offline
+image. The native connector targets the fixed loopback peer, uses
+`opal-v3.0-preview` and hosted HIGH_QUALITY voice, with zero retries.
+The recording, inference and provider entitlement of a real session are outside
+this test. Serving would require a separately reviewed image and release.
+
+### Reproduce the offline image and named job
+
+Use the GPT-Live section's build prerequisites and LiveKit Server pin. For
+the original artifact build from the clean image source revision
+`3bfcb59a3539e635552b29c65c10d230c399c58c` in a separate checkout.
+The following commands run from its `recovery/` directory. Skip download
+when the pinned wheelhouse is present.
+
+    out="$PWD/../.cache/opal-worker"
+    mkdir -p "$out/wheelhouse"
+    python -m pip --isolated download --only-binary=:all: --no-deps --require-hashes \
+        --dest "$out/wheelhouse" -r <(python packaging/select_wheels.py opal)
+    bash packaging/build.sh "$out" opal
+
+Run the verification from this README's revision in `recovery/` with the
+same rootless image store. The controller and protobuf peer are test mounts
+and do not enter the image.
+
+    rev=3bfcb59a3539e635552b29c65c10d230c399c58c
+    image=$(podman image inspect --format '{{.Id}}' "localhost/spreeair/opal-worker:$rev")
+    bash packaging/check.sh "$image" opal
+
+Check the archive manifest digest before import. A new build can change layer
+compression or metadata. The test verifies one native assignment, microphone
+permissions, the synthetic vendor and organization path, hosted voice, public
+baggage tool result and decoded 400/800 Hz audio. The controller suspends the
+worker, withdraws authorization, aborts the held socket and deletes only the
+test room. An abnormal socket close and zero-retry error are expected here.
+The test requires bounded exit, a denied restart and an intact control room.
+This measures local cutoff, without proving shared enforcement after restore.

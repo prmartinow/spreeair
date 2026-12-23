@@ -1,4 +1,4 @@
-"""In an isolated image only. Disposable local SFU and fake GPT-Live peer."""
+"""In an isolated image only. Disposable local SFU and local speech peer."""
 
 import asyncio
 import base64
@@ -17,8 +17,15 @@ from livekit.protocol import agent as protocol
 from livekit.protocol.agent_dispatch import JRP_NEVER
 
 from adapters.voice import URL, Studio
-from tests.native_media import pcm, tone
+from tests.native_media import opal_socket, pcm, tone
 from worker import ASTRA, GPT, MIC, NAME, PROVIDER, ROOT
+
+OPAL_ENV = {
+    "DEEPSLATE_API_KEY": "offline",
+    "DEEPSLATE_VENDOR_ID": "fixture-vendor",
+    "DEEPSLATE_ORGANIZATION_ID": "fixture-org",
+    "DEEPSLATE_HOSTED_VOICE_ID": "fixture-voice",
+}
 
 
 def publish(path, data):
@@ -35,9 +42,14 @@ async def until(check, timeout=14):
         return value
 
 
-async def launch():
+async def launch(binding=None):
     return await asyncio.create_subprocess_exec(
-        "python", "-m", "worker", "start", start_new_session=True
+        "python",
+        "-m",
+        "worker",
+        "start",
+        start_new_session=True,
+        env={**os.environ, **(binding or {})},
     )
 
 
@@ -133,6 +145,11 @@ async def registration_loss():
 
 
 async def exercise(mode):
+    opal = mode == "opal"
+    binding = OPAL_ENV if opal else {}
+    assert NAME == ("spreeair-speedair-opal" if opal else "spreeair-speedair-openai")
+    captured = []
+    completed = asyncio.Event()
     studio = Studio()
     await studio.start()
     lk = api.LiveKitAPI(URL, studio.key, studio.secret, failover=False)
@@ -155,6 +172,10 @@ async def exercise(mode):
         await ws.prepare(request)
         sockets.add(request.transport)
         try:
+            if opal:
+                assert request.headers.get("Authorization") == "Bearer offline"
+                opened.set()
+                return await opal_socket(ws, captured, heard, completed)
             start = await ws.receive_json()
             assert request.headers.get("Authorization") == "Bearer offline"
             cfg = start["session"]
@@ -252,7 +273,12 @@ async def exercise(mode):
         return ws
 
     server = web.Application()
-    server.router.add_get("/v1/live/sessions", socket)
+    path = (
+        "/api/v1/vendors/fixture-vendor/organizations/fixture-org/realtime/opal-v3.0-preview"
+        if opal
+        else "/v1/live/sessions"
+    )
+    server.router.add_get(path, socket)
     runner = web.AppRunner(server, access_log=None)
     await runner.setup()
     await web.TCPSite(runner, "127.0.0.1", 8787).start()
@@ -300,7 +326,10 @@ async def exercise(mode):
             .to_jwt()
         )
         publish(ROOT / "worker.token", token)
-        publish(PROVIDER, "offline")
+        if opal:
+            assert not PROVIDER.exists()
+        else:
+            publish(PROVIDER, "offline")
         current = dict(
             ids, worker_id="", dispatch_id="", job_id="", worker_sid="", until_ms=expiry
         )
@@ -311,7 +340,7 @@ async def exercise(mode):
 
         advance("armed")
         assert not await info()
-        proc = await launch()
+        proc = await launch(binding)
         ready = await until(info)
         assert (
             ready["agent_name"] == NAME
@@ -416,7 +445,7 @@ async def exercise(mode):
         sender = asyncio.create_task(send())
         await asyncio.wait_for(heard.wait(), 5)
         start = time.monotonic()
-        if mode in ("withdraw", "deadline", "term", "fence"):
+        if mode in ("withdraw", "deadline", "term", "fence", "opal"):
             async with asyncio.timeout(4):
                 stream = rtc.AudioStream(
                     await queue.get(), sample_rate=24000, num_channels=1
@@ -426,13 +455,25 @@ async def exercise(mode):
                         break
                 else:
                     raise AssertionError("reply absent")
-            print("400 Hz input, 800 Hz reply, synthetic delegation")
+            if opal:
+                from deepslate.core.proto import realtime_pb2 as pb
+
+                await asyncio.wait_for(completed.wait(), 2)
+                hosted = captured[0].tts_configuration.hosted
+                assert hosted.voice_ref.voice_id == "fixture-voice"
+                assert hosted.mode == pb.HostedTtsMode.HIGH_QUALITY
+                assert "public_lookup" in str(captured)
+                print(
+                    "opal-v3.0-preview hosted HIGH_QUALITY, 400 Hz input, public baggage lookup, 800 Hz reply"
+                )
+            else:
+                print("400 Hz input, 800 Hz reply, synthetic delegation")
             await asyncio.sleep(0.6)
             assert not closed.is_set()
             start = time.monotonic()
             if mode == "withdraw":
                 advance("withdrawn")
-            if mode == "fence":
+            if mode in ("fence", "opal"):
                 # Show that the controller can still cut both paths with the worker suspended.
                 os.killpg(proc.pid, signal.SIGSTOP)
                 try:
@@ -451,13 +492,18 @@ async def exercise(mode):
             assert abs(time.time() - expiry / 1000) < 1
         await asyncio.wait_for(proc.wait(), 8)
         assert proc.returncode == 0
+        if opal:
+            print("withdrawal to process exit", round(time.monotonic() - start, 3), "s")
+            assert time.time() * 1000 < expiry
         assert (
             seen == [True] and not failed.is_set() and not sockets and not await info()
         )
-        if mode in ("withdraw", "deadline"):
-            assert (await (await launch()).wait()) != 0
+        if mode in ("withdraw", "deadline", "opal"):
+            replay = await launch(binding)
+            assert await asyncio.wait_for(replay.wait(), 8) != 0
+            assert not await info()
         assert seen == [True]
-        if mode != "fence":
+        if mode not in ("fence", "opal"):
             await lk.agent_dispatch.delete_dispatch(dispatch.id, name)
             await lk.room.delete_room(api.DeleteRoomRequest(room=name))
         result = await lk.room.list_rooms(api.ListRoomsRequest(names=[name, control]))
@@ -490,7 +536,29 @@ async def exercise(mode):
 async def main():
     assert os.getuid() == os.getgid() == 10001
     ROOT.mkdir(exist_ok=True)
-    PROVIDER.parent.mkdir(parents=True, exist_ok=True)
+    if NAME == "spreeair-speedair-opal":
+        assert sys.argv[1:] == ["opal"]
+        from unittest.mock import patch
+
+        from worker import check_environment
+
+        for bad in [
+            *[
+                {k: v for k, v in OPAL_ENV.items() if k != missing}
+                for missing in OPAL_ENV
+            ],
+            {**OPAL_ENV, "DEEPSLATE_HOSTED_VOICE_ID": "other"},
+            {**OPAL_ENV, "DEEPSLATE_BASE_URL": "http://example.invalid"},
+        ]:
+            with patch.dict(os.environ, bad, clear=True):
+                try:
+                    check_environment()
+                except PermissionError:
+                    continue
+                raise AssertionError("unapproved Opal binding accepted")
+        print("six invalid Opal bindings denied")
+    else:
+        PROVIDER.parent.mkdir(parents=True, exist_ok=True)
     for mode in sys.argv[1:] or [
         "registration",
         "withdraw",
