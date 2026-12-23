@@ -1,0 +1,223 @@
+"""One native speech model owns a read-only room. No text-to-speech fallback."""
+
+import asyncio
+import time
+from typing import Literal
+
+import aiohttp
+from livekit.agents import Agent, AgentSession, APIConnectOptions, function_tool
+from livekit.agents.voice.room_io import AudioInputOptions, RoomOptions
+
+PHONIC = "phonic_v1_1"
+OPAL = "opal-v3-preview"
+GPT = "gpt-live-1.2"
+ASTRA = "gpt-6.3-astra"
+GEMINI = "gemini-live-duplex-1"
+
+
+class OneConnection:
+    """One HTTP upgrade per attempt. An independent egress cap is still required."""
+
+    def __init__(self, deadline):
+        self.deadline = deadline
+        self.attempts = 0
+        self.accepted = 0
+        trace = aiohttp.TraceConfig()
+        trace.on_request_start.append(self.claim)
+        trace.on_request_redirect.append(self.deny)
+        self.client = aiohttp.ClientSession(trace_configs=[trace], trust_env=False)
+
+    async def deny(self, *args):
+        raise PermissionError("transport change denied")
+
+    async def claim(self, session, ctx, params):
+        self.attempts += 1
+        if (
+            self.attempts != 1
+            or time.monotonic() >= self.deadline
+            or params.method != "GET"
+        ):
+            raise PermissionError("attempt closed")
+        self.accepted += 1
+
+
+def model_for(model, key, http, *, fixture=None, opal=None):
+    if not key:
+        raise ValueError("missing worker credential")
+    options = {
+        "api_key": key,
+        "http_session": http,
+        "conn_options": APIConnectOptions(max_retry=0),
+    }
+    if fixture is not None:
+        if key != "offline" or type(fixture) != int or not 1 <= fixture <= 65535:
+            raise ValueError("invalid loopback fixture")
+        options["base_url"] = f"http://127.0.0.1:{fixture}/v1"
+    if model == PHONIC and fixture is not None:
+        # Plugin creates its own reconnecting transport. Only the isolated test
+        # can substitute a loopback SDK endpoint. Keep external selection closed.
+        from livekit.plugins.phonic.realtime.realtime_model import RealtimeModel
+
+        return RealtimeModel(
+            api_key=key,
+            phonic_model=PHONIC,
+            generate_welcome_message=False,
+            generate_no_input_poke_text=False,
+            conn_options=APIConnectOptions(max_retry=0),
+        )
+    if model == OPAL:
+        import re
+
+        from deepslate.livekit import HostedTtsConfig, HostedTtsMode, RealtimeModel
+
+        if (
+            not opal
+            or len(opal) != 3
+            or not all(re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", v) for v in opal)
+        ):
+            raise ValueError("explicit vendor, organization and hosted voice required")
+        vendor, organization, voice = opal
+        options.pop("conn_options")
+        return RealtimeModel(
+            **options,
+            model=OPAL,
+            vendor_id=vendor,
+            organization_id=organization,
+            tts_config=HostedTtsConfig(voice_id=voice, mode=HostedTtsMode.HIGH_QUALITY),
+            max_retries=0,
+        )
+    if model == GPT:
+        from livekit.plugins.openai.realtime.gpt_live_model import GPTLiveModel
+
+        return GPTLiveModel(
+            **options,
+            model=GPT,
+            voice="marin",
+            delegation="responses",
+            responses_options={
+                "model": ASTRA,
+                "reasoning": {"effort": "high"},
+                "parallel_tool_calls": False,
+                "max_output_tokens": 512,
+            },
+        )
+    if model == GEMINI:
+        from livekit.plugins.google.realtime.live_duplex import GeminiLiveDuplexModel
+
+        if fixture is not None:
+            options["base_url"] = f"ws://127.0.0.1:{fixture}/interactions/live"
+        return GeminiLiveDuplexModel(**options, model=GEMINI, voice="Kore")
+    raise ValueError("unqualified model")
+
+
+class ReadOnlyAgent(Agent):
+    def __init__(self, current, lookup, lang):
+        self.current = current
+        self.lookup = lookup
+        super().__init__(
+            instructions=(
+                "You are the SpreeAir fictional strike hotline. Answer in "
+                + ("German" if lang == "de" else "English")
+                + ". Stay silent until addressed. Use public_lookup for routes and bags. "
+                "Never invent fares or inventory, collect private information, change a booking, "
+                "claim confirmation, or answer for a previous destination. Retain independent questions. "
+                "Give the useful answer once, without progress messages. No greeting on reconnect."
+            )
+        )
+
+    @function_tool
+    async def public_lookup(self, topic: Literal["Berlin", "Hamburg", "bags"]):
+        """Check one public destination or baggage question. No passenger access."""
+        if not self.current() or topic not in ("Berlin", "Hamburg", "bags"):
+            raise PermissionError()
+        result = await self.lookup(topic)
+        if not self.current():
+            raise PermissionError()
+        return result
+
+
+class NativeSession:
+    def __init__(self, deadline, current, emit):
+        self.deadline = deadline
+        self.current = current
+        self.emit = emit
+        self.session = None
+        self.boundary = None
+        self.closed = False
+        self.watchdog = None
+
+    def valid(self):
+        return not self.closed and time.monotonic() < self.deadline and self.current()
+
+    async def start(
+        self, room, participant, model, key, lookup, lang, *, fixture=None, opal=None
+    ):
+        if (
+            self.boundary
+            or not participant
+            or not self.valid()
+            or lang not in ("en", "de")
+        ):
+            raise PermissionError()
+        self.boundary = OneConnection(self.deadline)
+        self.watchdog = asyncio.create_task(self._expire())
+        try:
+            self.model = model_for(
+                model, key, self.boundary.client, fixture=fixture, opal=opal
+            )
+            self.session = AgentSession(llm=self.model)
+            self.session.on("conversation_item_added", self._item)
+            self.session.on("agent_state_changed", self._state)
+            await self.session.start(
+                agent=ReadOnlyAgent(self.valid, lookup, lang),
+                room=room,
+                record=False,
+                room_options=RoomOptions(
+                    participant_identity=participant,
+                    close_on_disconnect=False,
+                    audio_input=AudioInputOptions(pre_connect_audio=False),
+                    text_input=False,
+                    text_output=False,
+                ),
+            )
+            if not self.valid():
+                raise PermissionError()
+        except BaseException:
+            await self.close()
+            raise
+
+    def _item(self, ev):
+        if (
+            self.valid()
+            and getattr(ev.item, "role", None) in ("assistant", "user")
+            and ev.item.text_content
+        ):
+            self.emit(
+                "caller" if ev.item.role == "user" else "assistant",
+                ev.item.text_content[:1000],
+            )
+
+    def _state(self, ev):
+        if self.valid():
+            self.emit("audio_state", ev.new_state)
+
+    async def _expire(self):
+        await asyncio.sleep(max(0, self.deadline - time.monotonic()))
+        await self.boundary.client.close()
+        await self.close()
+
+    async def close(self):
+        if self.closed:
+            return
+        self.closed = True
+        if self.watchdog and self.watchdog is not asyncio.current_task():
+            self.watchdog.cancel()
+        try:
+            if self.session:
+                async with asyncio.timeout(2):
+                    await self.session.aclose()
+        finally:
+            if self.boundary:
+                await self.boundary.client.close()
+            if self.session:
+                await self.model.aclose()
