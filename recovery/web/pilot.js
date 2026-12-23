@@ -10,9 +10,18 @@ const labels={
   playback:["Playback","Wiedergabe"],error:["Unavailable","Nicht verfügbar"],
   confirmed:["Confirmed","Bestätigt"],pending:["Pending","Ausstehend"],unknown:["Unknown","Unbekannt"],
   stranded:["Stranded","Gestrandet"],rejected:["Rejected","Abgelehnt"],bags:["Baggage","Gepäck"],
-  sent:["Sent","Gesendet"],open:["Open","Offen"],ready:["Ready","Bereit"]
+  route:["Route","Route"],"direct-rail":["Direct train","Direktzug"],sent:["Sent","Gesendet"],open:["Open","Offen"],ready:["Ready","Bereit"]
 };
-const label = k => labels[k] ? tr(...labels[k]) : k;
+const label = k => Object.hasOwn(labels,k) ? tr(...labels[k]) : k;
+function describe(box){
+ const ev=box.event;
+ box.querySelector("summary").textContent=ev.ms+" ms · "+label(ev.kind);
+ const v=ev.value;
+ box.querySelector("p").textContent=["caller","assistant"].includes(ev.kind)?v:
+   typeof v==="string"?label(v):
+   [label(v.target),tr("Choice","Option")+" "+label(v.choice),
+    tr("Conflict","Konflikt")+" "+(v.conflicts.join(", ")||"–"),v.ms+" ms",v.evidence].join(" · ");
+}
 function node(tag,text){const n=document.createElement(tag); n.textContent=text; return n}
 async function request(op, body={}) {
   const snapshot=page,gen=generation;
@@ -52,13 +61,19 @@ function renderTable(){
     const row=node("tr",""),cell=node("td",""),toggle=node("button",r.name);
     toggle.setAttribute("aria-expanded",opened.has(r.flight));
     toggle.onclick=()=>{opened.has(r.flight)?opened.delete(r.flight):opened.add(r.flight);renderTable()};
-    cell.append(toggle);row.append(cell,node("td",r.flight+" · BER → "+r.destination),node("td",label(r.status)));
+    cell.append(toggle);
+    if(r.history.length){
+      const last=new Date(r.history.at(-1).at*1000);
+      cell.append(node("small",tr("Latest","Zuletzt")+" · "+last.toLocaleTimeString(document.documentElement.lang)));
+    }
+    row.append(cell,node("td",r.flight+" · BER → "+r.destination),node("td",label(r.status)));
     $("rows").append(row);
     if(!opened.has(r.flight))continue;
     const sub=node("tr",""),details=node("td","");details.colSpan=3;
     details.append(node("strong",tr("Birth year and home city","Geburtsjahr und Wohnort")+" · "+r.year+" · "+r.city),
       node("p",r.status==="stranded"?tr("Try asking about alternatives or a second bag.","Frage nach Alternativen oder einem zweiten Koffer."):tr("Ask about the outcome of the last request.","Frage nach dem Ergebnis der letzten Anfrage.")),
       node("p",tr("Rehearsal history","Verlauf der Probe")+" · "+(r.history.length?"":tr("No entries","Keine Einträge"))));
+    details.append(node("p",tr("Source · simulated airline","Quelle · simulierte Fluggesellschaft")));
     for(const h of r.history)details.append(node("p",new Date(h.at*1000).toLocaleString(document.documentElement.lang)+" · "+label(h.change)));
     if(r.callback)details.append(node("p",tr("Callback","Rückruf")+" · "+label(r.callback)));
     sub.append(details);$("rows").append(sub);
@@ -135,12 +150,14 @@ function update(x,d){
     if(ev.id<=x.last)continue;
     x.last=ev.id;
     const box=node("details","");
-    box.append(node("summary",ev.ms+" ms · "+label(ev.kind)),node("p",typeof ev.value==="string"?label(ev.value):JSON.stringify(ev.value)));
+    box.event=ev;
+    box.append(node("summary",""),node("p",""));describe(box);
     $("events").append(box);
     if($("events").children.length>150)$("events").firstChild.remove();
     if(ev.kind==="receipt"&&panel==="directory")refresh().catch(failure);
     if(!["assistant","caller"].includes(ev.kind))continue;
     const item=node("div",""); item.className="entry"+(ev.kind==="caller"?" you":"");
+    item.dataset.kind=ev.kind;
     item.append(node("small",label(ev.kind)),node("p",ev.value));
     $("transcript").append(item);$("empty").hidden=true;$("transcript").hidden=false;
     if(panel==="hotline")$("transcript").scrollTop=$("transcript").scrollHeight;
@@ -214,6 +231,9 @@ $("logout").onclick=async()=>{stopUpdates();try{await request("logout")}finally{
 window.addEventListener("pagehide",clearPage);
 $("language").addEventListener("change",()=>{
   renderTable();renderCall();
+  for(const item of $("transcript").children)item.firstChild.textContent=label(item.dataset.kind);
+  for(const box of $("events").children)describe(box);
+  filter();
   if(current)request("language",{lang:$("language").value}).catch(failure);
 });
 function volume(analyser){

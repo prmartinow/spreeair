@@ -50,7 +50,11 @@ const address='http://127.0.0.1:8797';
  await send("ja");await wait("Rückruf bestätigt");await wait("Europe/Berlin");
  await p.selectOption("#language","en");await send("status");await wait("callback confirmed");
 
- await panel("developer");await p.screenshot({path:"../.cache/inspector.png",fullPage:true});
+ await panel("developer");
+ assert(!/Ergebnis|Assistenz/.test((await p.locator("#events summary").allTextContents()).join(" ")));
+ assert((await p.textContent("#transcript")).includes("Rückruf bestätigt"));
+ await p.locator("summary").filter({hasText:"Recommendation"}).first().click();
+ await p.screenshot({path:"../.cache/inspector.png",fullPage:true});
  await panel("directory");await p.waitForSelector("td[colspan]");await p.screenshot({path:"../.cache/passengers.png",fullPage:true});
  await panel("hotline");await p.click("#hangup");await p.waitForSelector("#setup");
  console.log("Chat ok");

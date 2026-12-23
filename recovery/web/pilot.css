@@ -38,3 +38,6 @@ td p {margin:6px 0}
  table{table-layout:fixed}
 }
 .tabs button {transition:none}
+td small {display:block;color:var(--muted);margin-top:4px}
+#events {max-height:58vh;overflow-y:auto;scrollbar-gutter:stable}
+#events summary {font:600 14px/1.5 DM,sans-serif}
