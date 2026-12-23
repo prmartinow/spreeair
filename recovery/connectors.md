@@ -17,3 +17,17 @@ Source snapshots reviewed against the installed artifacts and published metadata
 - [Deepslate](https://github.com/deepslate-labs/deepslate-sdks/tree/7003ee8e9237f40f192d3cde1c6f06c332e352b5), [Phonic](https://github.com/Phonic-Co/phonic-python/tree/cfc738e45cd56f6f4af241abea6912ebbc467f59), [Google](https://github.com/googleapis/python-genai/tree/7ff8e2ccc0704e06560d608e47c26c01465c4f9a) and [OpenAI](https://github.com/openai/openai-python/tree/3e432ed070623e8b2ea7e131d06b297ca0d36b73)
 
 For each future transport, compare abrupt disconnect, deliberate idle closure and process loss separately. Test mid-price interruption, late packets, outstanding tool calls, history gaps and duplicate actions. Until verified, keep playback unknown, reconstruct only authorized case facts, require new consent and reconcile submitted work independently. Reject silent substitution of model, effort or connector.
+
+## Native transport and the existing Opal service
+
+[The isolated RTC harness](tests/native_media.py) uses a local LiveKit server and loopback provider doubles. Each connector delivered a detectable 400 Hz input and 800 Hz reply on one ordinary socket. The public tool schema reached all four doubles. Only Opal exercised the full tool response through the browser. The Phonic fixture replaces the SDK endpoint inside the test process. Its separate automatic reconnect is outside the HTTP middleware, so external Phonic selection remains off.
+
+The original direct worker accepts the same four settings via [OpalSettings](adapters/opal.py). No airline credential is required for public lookups. The simpler deployment option uses the existing managed Opal service. Its trusted server keeps all four settings, selects the model and supplies the hosted voice. No key, certificate or model selector passes from the browser.
+
+[The isolated probe](tests/test_opal_probe.py) exercises the server contract with binary protobuf, one fixed text input, no tools, and nonzero signed 16-bit mono samples at 24 kHz. A separate trusted launcher would own the private TLS context, lifetime and persistent attempt directory. The probe is not connected to the web application. There is no live launcher or deployment in this rehearsal.
+
+With aiohttp 3.14.5 the mock server saw two upgrade requests when it dropped the transport before responding. Request-start tracing alone missed the second attempt. [Client middleware](adapters/native.py) now checks each send. Verify against the server's request count on upgrade loss, explicit closure, redirect, timeout, cancellation and unexpected messages. A persisted marker prevents another invocation with the same directory. This is not a distributed spending limit or protection against restoring an old filesystem. Preserve uncertain outcomes, and never retry one by creating a fresh directory.
+
+The [Deepslate preview conditions](https://docs.deepslate.eu/opal#enable-a-preview-model) include recording for evaluation and training. Keep any future proof synthetic and separately authorized. A working transport says nothing about conversational quality or the ability of a listener to repeat a price.
+
+The pinned RTC library logged "Attempted to drop unknown FFI handle" on teardown. Both remote track unsubscribe events arrived and the processes exited. Explicitly closing audio streams and unpublishing both tracks did not remove the warning. Review handle lifetime before running long-lived workers. The isolated suite also reports a deprecated legacy WebSocket import.

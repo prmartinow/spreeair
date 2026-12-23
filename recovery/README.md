@@ -8,8 +8,8 @@ This is an isolated development exercise. Nothing here opens the old demo, conta
 2. Browse **Passengers**. Both Alex Winter records have the same birth year. Expand one, leave it open and switch to **Customer Service**.
 3. Accept local processing. Choose **Call** for a real microphone track and scripted LiveKit reply audio, or **Start chat** for text. Type your lines in both modes. The microphone tests transport only. There is no speech recognition or conversational model in this rehearsal.
 4. Type “Berlin”, then immediately “Actually Hamburg, and can I bring two bags?” Listen for a baggage answer and the Hamburg connection conflict. The late Berlin result should appear only in diagnostics as superseded.
-5. Check **Developer**, then switch back. Interrupt playback, mute and leave the room quiet. After ten idle seconds resume and continue. The provider cost is zero. Render position and model usage are unknown.
-6. In chat try “Alex Winter 1991”, then “Alex Winter 1991 Bremen”. Request a voucher. Answer “yes” after the complete offer is visible. End the call and verify again to check status. This changes only the disposable local fixture. Voice approval is disabled until playback is verifiable.
+5. Check **Developer**, then switch back. Interrupt playback, mute and leave the room quiet. After ten idle seconds resume and continue. The provider cost is zero. Connected time is measured locally. Exact render position and provider usage are unknown.
+6. In chat try “Alex Winter 1991”, then “Bremen”. Request a voucher. Answer “yes” after the complete offer is visible. End the call and verify again to check status. This changes only the disposable local fixture. Voice approval is disabled until playback is verifiable.
 7. For a simulated callback switch to German, type “Rückruf”, then “ja”. Switch back to English and ask “status”. No human call is placed. End session clears all panels.
 
 ## Offline setup
@@ -36,12 +36,31 @@ Run the following inside a disposable PID and network namespace, as an unprivile
 
 This command creates an ephemeral password and state, runs Chromium with synthetic microphone input and stops both processes. For a separate two-join check run `python -m tests.media`. For manual inspection use `python -m app.server`, enter an eight-character or longer temporary code at the prompt, then open a browser in the same namespace. Stop with Ctrl+C. A manual run keeps synthetic state in .runtime. Never publish this directory. One development replica owns it. Do not mix fixtures and pilot data.
 
+## Additional offline checks
+
+In the same isolated namespace run these commands individually from this directory. They use local mocks, with no external service credentials.
+
+    bash tests/run-browser.sh opal
+    python -m tests.native_media
+    python -m tests.media
+
+The first command drives a synthetic Chromium microphone through the native Opal connector. A protobuf fixture recognizes activity and requests one read-only baggage lookup. The server runs the structured comparison and the fixture synthesizes the spoken response locally. This checks tool wiring, transcript and browser signal detection. It does not test speech recognition or inference. The second command checks audio in both directions for each of four connectors. The third checks two joins with decoded audio. Keep the provider fixtures separate from the default scripted rehearsal.
+
+| Review area | Evidence | Limit |
+| --- | --- | --- |
+| Independent callers | [Concurrent admission](tests/test_parallel.py) and [role-play scenarios](tests/test_runtime.py) | One pending voice start and four chat sessions. One process owns the session database. |
+| Eligibility | [Competition tests](tests/test_receiver.py) | A mock receiver accepts only verification, rules and alternatives. It reuses the parent checkout's strike policy, requires an active trusted session, checks the trip again and projects only eligible options. No network listener, real source timestamp validation or production claim service. |
+| Reasoning | [Structured response tests](tests/test_responses.py) | Mock transport with one request and no history, tools or retries. Rejects stale output, substitution and inaccurate choices. The app still uses the deterministic specialist. |
+| Playback | [Signal and interruption](tests/test_playout.py) | A matching signal indicates activity at the browser analyser. No sample-accurate receipt or proof of consent. |
+| Usage | [Local events](tests/test_metrics.py) | Participant join to departure, pause or close. Rejoin starts a new interval. The local queue contains only random IDs and timings. Crash gaps are unknown. An accepted event is still pending reconciliation. No export or inferred billing. |
+| Synthetic actions | [Separate journal and authoritative fixture](tests/test_action.py) | A missing or mismatched receipt remains unresolved. Only the offline text dialogue can confirm a simulated change. |
+
 ## Boundaries and recovery
 
 - The page handle stays in JavaScript memory. Hashed handles and exclusive claims have leases. Reconnection rechecks generation and expiry. The isolated call has a five-minute ceiling, independent of the ten-second pause. A restart renews the generation, drops prior consent and requires fresh verification for a bound case.
 - LangGraph checkpoints are call-specific. The versioned Store summary is separate. Only structured fictional goals and action references cross calls. Private diagnostics and transcript text stay in memory. Pydantic AI runs a deterministic comparison in DBOS. A second relevance check occurs before speech.
 - The simulated airline and operation ledger are separate SQLite files. An intent is inserted once. A crash inside a step may replay the step, so the unique operation and scope guard the send. An unmatched receipt remains unresolved. The synthetic authority conservatively permits one booking effect and one callback per case. Scheduled time is fictional.
-- The competition read contract accepts a mock transport only. The directory uses four synthetic fixtures. An entered name, year and city in one turn is a role-play check, unsuitable for real authentication. The test dialogue recognizes a limited set of phrases. Cross-domain substitution is tested at the reducer, not for speech or tool schemas.
+- The competition read contract accepts a mock transport only. The directory uses four synthetic fixtures. A full name, birth year and home city can be given together or over a short uninterrupted exchange. These role-play clues are unsuitable for real authentication. The test dialogue recognizes a limited set of phrases. Cross-domain substitution is tested at the reducer, not for speech or tool schemas.
 - Keep provider paths off. The study does not verify receiving audio at a person's ear, speaker identity, interruption latency, naturalness, production replay protection, provider billing, a shared room or the actual competition credential. See [connector checks](connectors.md).
 - Before tester access decide retention and deletion for summaries, private checkpoints and receipts separately. Review notice, consent, data recipients, transfers, lawful basis, processor terms and recording settings. No audio recording, external telemetry or semantic memory is enabled. The memory double tests scope denial and deletion only. No real bank or extraction service is configured.
 - To roll back, close the rehearsal, stop admission and preserve unresolved operations with the original journal and matching authority. Restore source and lock together. Never infer a new right to submit from a reset, voice reconnect or missing response.
