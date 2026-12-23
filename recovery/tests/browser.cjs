@@ -64,6 +64,7 @@ const address='http://127.0.0.1:8797';
  await send("Berlin");await send("Actually Hamburg and baggage");
  await wait("23 kg");
  await p.waitForFunction(()=>document.querySelector("audio")?.currentTime>0.1);
+ await p.waitForFunction(()=>document.querySelector("#events").textContent.includes("Browser audio detected"));
  const audio=await p.$("audio");
  for(let i=0;i<2;i++){await panel("directory");await panel("developer");await panel("hotline")}
  assert(await audio.evaluate(a=>a.isConnected));
@@ -74,6 +75,7 @@ const address='http://127.0.0.1:8797';
  await p.waitForFunction(()=>document.querySelector("#events").textContent.includes("Superseded"));
  assert(!/15:10/.test(await p.textContent("#transcript")));
  await p.click("#interrupt");
+ assert(await audio.evaluate(a=>a.muted));
  await p.waitForSelector("#resume",{timeout:18000});
  assert(!await p.$("audio"));
  await p.click("#resume");await p.waitForSelector("#chatInput:enabled");

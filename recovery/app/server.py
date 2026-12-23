@@ -79,6 +79,7 @@ def build(root, password):
             "events": set(),
             "message": {"text", "lang", "seen"},
             "interrupt": set(),
+            "playback": {"speech"},
             "end": set(),
             "logout": set(),
             "restore": {"lang"},
@@ -139,6 +140,7 @@ def build(root, password):
                 return web.json_response(
                     {
                         "events": x.events,
+                        "speech": x.playout.current,
                         "paused": x.idle.paused,
                         "goals": {} if x.reverify else x.goals.read().get("goals", {}),
                         "input": x.voice.frames if x.voice else None,
@@ -162,6 +164,10 @@ def build(root, password):
                 x.message(data["text"].strip(), data["seen"])
             if op == "language":
                 x.lang = data["lang"]
+            if op == "playback":
+                if not isinstance(data["speech"], str):
+                    raise Denied()
+                x.observed_audio(data["speech"])
             if op == "interrupt":
                 x.interrupt()
             if op in ("resume", "rejoin"):

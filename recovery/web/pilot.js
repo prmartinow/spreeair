@@ -7,7 +7,7 @@ const labels={
   caller:["You","Du"],assistant:["Assistant","Assistenz"],lookup:["Lookup","Suche"],
   stale:["Superseded","Veraltet"],result:["Recommendation","Empfehlung"],pause:["Paused","Pausiert"],
   interrupt:["Interrupted","Unterbrochen"],receipt:["Outcome","Ergebnis"],verified:["Verified","Bestätigt"],
-  playback:["Playback","Wiedergabe"],error:["Unavailable","Nicht verfügbar"],
+  playback:["Playback","Wiedergabe"],started:["Audio queued","Audio bereit"],signal:["Browser audio detected","Audiosignal im Browser"],error:["Unavailable","Nicht verfügbar"],
   confirmed:["Confirmed","Bestätigt"],pending:["Pending","Ausstehend"],unknown:["Unknown","Unbekannt"],
   stranded:["Stranded","Gestrandet"],rejected:["Rejected","Abgelehnt"],bags:["Baggage","Gepäck"],
   route:["Route","Route"],"direct-rail":["Direct train","Direktzug"],sent:["Sent","Gesendet"],open:["Open","Offen"],ready:["Ready","Bereit"]
@@ -134,7 +134,7 @@ async function media(x,d){
   });
 }
 function disconnect(x){
-  const room=x.room;x.room=null;x.audio?.remove();x.output=null;
+  const room=x.room;x.room=null;x.audio?.remove();x.audio=null;x.output=null;x.speech=null;
   return room?.disconnect();
 }
 function filter(){
@@ -143,6 +143,8 @@ function filter(){
 $("filter").oninput=filter;
 function update(x,d){
   if(x!==current||x.ending)return;
+  x.speech=d.speech;
+  if(x.audio && x.speech && x.speech!==x.cleared)x.audio.muted=false;
   $("models").textContent=tr("Models","Modelle")+" · "+d.models.join(" / ");
   $("metrics").textContent=tr("Usage unknown · Cost $0 · Audio frames ","Verbrauch unbekannt · Kosten $0 · Audioframes ")+(d.input??"–");
   $("goals").textContent=Object.values(d.goals).map(g=>label(g.target)+" · "+label(g.status)).join(" / ");
@@ -197,7 +199,13 @@ $("chatForm").onsubmit=async e=>{
   $("chatInput").value="";
   try{await request("message",{text,seen:current.last,lang:$("language").value})}catch(err){failure(err)}
 };
-$("interrupt").onclick=()=>request("interrupt").catch(failure);
+$("interrupt").onclick=()=>{
+  if(current?.audio){
+    current.audio.muted=true;
+    current.cleared=current.speech;
+  }
+  request("interrupt").catch(failure);
+};
 $("resume").onclick=async()=>{
   const x=current;x.resuming=true;
   try{const d=await request("resume");x.paused=false;x.retry=false;await media(x,d);renderCall();draw()}
@@ -252,6 +260,13 @@ function draw(time = 0) {
   const call = current?.paused ? null : current;
   const mic = call?.muted ? 0 : volume(call?.input);
   const agent = volume(call?.output);
+  // This is a decoded signal observation, never evidence of hearing a price.
+  if(agent>0.04 && call?.speech && call.speech!==call.reported &&
+     call.speech!==call.cleared && call.audio && !call.audio.muted &&
+     !call.audio.paused && call.context.state==="running"){
+    call.reported=call.speech;
+    request("playback",{speech:call.speech}).catch(failure);
+  }
   const intensity = Math.max(mic, agent);
   const count = Math.floor(width / 7);
   const step = width / count;

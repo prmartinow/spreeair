@@ -9,6 +9,7 @@ from adapters.graph import Graph, Summaries
 from adapters.reason import Request, durable
 from adapters.voice import Voice
 from core.goals import Coordinator
+from core.playout import Playout
 from core.session import Denied, Idle, Sessions
 from domains.spreeair import service as airline
 
@@ -57,6 +58,8 @@ class Runtime:
         x.reverify = bool(new.subject)
         x.idle.paused = paused
         self.active[new.page] = x
+        if not x.reverify and not paused:
+            x.restart_lookups()
         return x
 
 
@@ -76,6 +79,7 @@ class Interaction:
         self.jobs = set()
         self.voice = None
         self.speaker = asyncio.Lock()
+        self.playout = Playout()
         self.serial = 0
         self.started = time.monotonic()
         self.expires = self.started + 300
@@ -139,10 +143,20 @@ class Interaction:
         finally:
             self.idle.activity("connect", False)
 
+    def restart_lookups(self):
+        for goal in self.goals.read().get("goals", {}).values():
+            if goal["status"] in ("open", "ready", "interrupt"):
+                self.search(goal["target"])
+
     def remind(self):
         self.offer = None
         if not self.reverify and (key := self.goals.reminder(True)):
-            self.spawn(self.say(airline.answer(key, self.lang)))
+            self.spawn(
+                self.say(
+                    airline.answer(key, self.lang),
+                    lambda: self.goals.read().get("question") == key,
+                )
+            )
 
     def spawn(self, job):
         task = asyncio.create_task(job)
@@ -174,14 +188,27 @@ class Interaction:
             if not self.reverify:
                 self.save()
             if self.voice and not self.voice.closed:
-                self.event("playback", "unknown")
+                speech = self.playout.begin()
+                self.event("playback", "started")
                 self.speaking_goal = goal
                 try:
                     await self.voice.speak(text, self.lang)
+                    if not await self.playout.finish(speech):
+                        if goal and not self.closed:
+                            self.goals.apply("interrupt", goal[0], revision=goal[1])
+                            self.save()
+                        self.event("playback", "unknown")
                 finally:
+                    self.playout.clear()
                     self.speaking_goal = None
 
+    def observed_audio(self, speech):
+        self.check()
+        if self.playout.observe(speech):
+            self.event("playback", "signal")
+
     def interrupt(self):
+        self.playout.clear()
         self.offer = None
         self.serial += 1
         if self.voice and not self.voice.closed:
@@ -199,10 +226,18 @@ class Interaction:
         self.save(target)
         self.spawn(self.work(key, target, rev))
 
+    def current_goal(self, key, rev):
+        self.check()
+        g = self.goals.read().get("goals", {}).get(key)
+        return g and g["revision"] == rev and g["status"] == "open"
+
     async def work(self, key, target, rev):
         start = time.monotonic()
         until = start + 20
         await asyncio.sleep({"Berlin": 4, "Hamburg": 1.5, "bags": 0.3}[target])
+        if not self.current_goal(key, rev):
+            self.event("stale", key)
+            return
         advice = await durable(
             self.call.thread,
             Request(
@@ -253,9 +288,7 @@ class Interaction:
             case = self.app.cases.read(r.case)
             self.rev = case["revision"]
             self.history = case["history"]
-            for goal in self.goals.read().get("goals", {}).values():
-                if goal["status"] in ("open", "ready"):
-                    self.search(goal["target"])
+            self.restart_lookups()
             return self.goals.reminder(True) or "verified"
         try:
             self.call = self.app.pages.claim(self.call, r.subject, r.case)
@@ -377,6 +410,7 @@ class Interaction:
 
     async def finish(self):
         self.closed = True
+        self.playout.clear()
         for t in tuple(self.jobs):
             t.cancel()
         await asyncio.gather(*self.jobs, return_exceptions=True)
