@@ -150,7 +150,7 @@ def build(root, password, *, native_factory=None):
                             "LiveKit · offline" if x.voice else "Chat · offline",
                             "Pydantic AI · FunctionModel",
                         ],
-                        "usage": None,
+                        "usage": x.usage.snapshot(),
                         "cost": 0,
                     }
                 )

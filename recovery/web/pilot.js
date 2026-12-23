@@ -146,7 +146,7 @@ function update(x,d){
   x.speech=d.speech;
   if(x.audio && x.speech && x.speech!==x.cleared)x.audio.muted=false;
   $("models").textContent=tr("Models","Modelle")+" · "+d.models.join(" / ");
-  $("metrics").textContent=tr("Usage unknown · Cost $0 · Audio frames ","Verbrauch unbekannt · Kosten $0 · Audioframes ")+(d.input??"–");
+  $("metrics").textContent=(d.usage.measured_ms/1000).toFixed(1)+" s "+(d.usage.export==="local"?tr("local","lokal"):tr("export unknown","Export unbekannt"))+tr(" · Provider usage unknown · Cost $0 · Audio frames "," · Anbieter unbekannt · Kosten $0 · Audioframes ")+(d.input??"–");
   $("goals").textContent=Object.values(d.goals).map(g=>label(g.target)+" · "+label(g.status)).join(" / ");
   for(const ev of d.events){
     if(ev.id<=x.last)continue;

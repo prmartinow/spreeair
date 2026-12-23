@@ -6,6 +6,7 @@ import time
 
 from adapters import journal
 from adapters.graph import Graph, Summaries
+from adapters.metrics import Intervals, Outbox
 from adapters.reason import Request, durable
 from adapters.voice import Voice
 from core.goals import Coordinator
@@ -23,6 +24,7 @@ class Runtime:
         self.graph = Graph(root / "goals")
         self.cases = Summaries(root / "cases")
         self.active = {}
+        self.outbox = Outbox(root / "metrics")
 
     def directory(self):
         rows = []
@@ -74,6 +76,7 @@ class Interaction:
         self.goals = Coordinator(app.graph, call.thread)
         self.speaking_goal = None
         self.idle = Idle()
+        self.usage = Intervals(app.outbox)
         self.events = []
         self.record = None
         self.reverify = False
@@ -143,6 +146,22 @@ class Interaction:
                     )
                     self.voice.activity = lambda: self.idle.activity("input", False)
                     await self.voice.start()
+                    voice = self.voice
+
+                    def joined(participant):
+                        if (
+                            self.voice is voice
+                            and not voice.closed
+                            and participant.identity == voice.identity
+                        ):
+                            self.usage.join(participant.sid)
+
+                    def left(participant):
+                        if participant.identity == voice.identity:
+                            self.usage.leave(participant.sid)
+
+                    voice.room.on("participant_connected", joined)
+                    voice.room.on("participant_disconnected", left)
                 self.check()
                 return {**self.voice.ticket(), "native": self.native}
             return {}
@@ -412,6 +431,7 @@ class Interaction:
         self.spawn(self.say(airline.result(row, self.lang)))
 
     async def close(self):
+        self.usage.leave()
         self.app.pages.pause(self.call, True)
         self.offer = None
         if self.voice:
@@ -420,6 +440,7 @@ class Interaction:
 
     async def finish(self):
         self.closed = True
+        self.usage.leave()
         self.playout.clear()
         for t in tuple(self.jobs):
             t.cancel()
