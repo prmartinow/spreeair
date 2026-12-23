@@ -1,0 +1,75 @@
+import asyncio
+
+import pytest
+
+from adapters import journal
+from app.runtime import Runtime
+from core.session import Denied
+
+
+def enter(runtime):
+    pages = runtime.pages
+    page = pages.key(pages.admit())
+    return runtime.open(pages.get(page), "chat", "en")
+
+
+async def turn(x, text):
+    x.message(text)
+    if x.jobs:
+        await asyncio.gather(*x.jobs)
+
+
+def lines(x):
+    return [e["value"] for e in x.events if e["kind"] == "assistant"]
+
+
+def test_followup(tmp_path):
+    journal.setup(tmp_path)
+
+    async def case():
+        runtime = Runtime(tmp_path, None)
+        a, b = enter(runtime), enter(runtime)
+        await turn(a, "Alex Winter 1991 Bremen")
+        await turn(b, "Alex Winter 1991 Bremen")
+        assert not b.record and a.record
+        await turn(a, "my flight")
+        assert a.goals.read()["question"] == "origin"
+        await turn(a, "voucher")
+        a.interrupt()
+        await turn(a, "yes")
+        assert not journal.pending(tmp_path, a.call.case)
+        await turn(a, "voucher")
+        await turn(a, "Yes but only if free")
+        assert not journal.pending(tmp_path, a.call.case)
+        await turn(a, "voucher")
+        await turn(a, "yes")
+        assert "confirmed" in lines(a)[-1]
+        await turn(a, "Alex Winter 1991 Kiel")
+        assert a.record.city == "Bremen" and "cannot share" in lines(a)[-1]
+        a.search("Berlin")
+        runtime.pages.end(a.call, logout=True)
+        await a.finish()
+        with pytest.raises(Denied):
+            a.message("yes")
+        runtime = Runtime(tmp_path, None)
+        c = enter(runtime)
+        assert not c.events and not c.goals.read()
+        await turn(c, "status")
+        assert "home city" in lines(c)[-1]
+        await turn(c, "Alex Winter 1991 Bremen")
+        assert c.goals.read()["question"] == "origin"
+        assert not any("only if free" in str(e) for e in c.events)
+        await turn(c, "status")
+        assert "confirmed" in lines(c)[-1]
+        await turn(c, "voucher")
+        assert not c.offer
+        with journal.connect(tmp_path / "authority") as db:
+            assert db.execute("select count(*) from attempts").fetchone() == (1,)
+        assert runtime.directory()[1]["history"] == []
+        assert "only if free" not in str(runtime.directory())
+        await c.finish()
+
+    try:
+        asyncio.run(case())
+    finally:
+        journal.DBOS.destroy()
