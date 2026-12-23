@@ -62,7 +62,7 @@ def certificates(root):
             ctx.verify_mode = ssl.CERT_REQUIRED
         return ctx
 
-    return tls(True), tls(False)
+    return tls(True), tls(True)
 
 
 async def packaged(root, expiry):

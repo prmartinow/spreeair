@@ -377,6 +377,7 @@ class Caller:
         self.admission = ssl.create_default_context(cafile=custody / "ca.pem")
         self.admission.load_cert_chain(custody / "client.pem", custody / "client.key")
         self.edge = ssl.create_default_context(cafile=custody / "edge-ca.pem")
+        self.edge.load_cert_chain(custody / "client.pem", custody / "client.key")
 
         async def reject(*args):
             raise PermissionError()
