@@ -47,6 +47,10 @@ specialist = Agent(
 
 async def compare(req):
     reply = (await specialist.run(req.model_dump_json())).output
+    return checked(req, reply)
+
+
+def checked(req, reply):
     if (
         reply.model_dump(exclude={"evidence", "choice", "conflicts"})
         != req.model_dump()
