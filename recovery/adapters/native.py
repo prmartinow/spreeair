@@ -9,7 +9,7 @@ from livekit.agents import Agent, AgentSession, APIConnectOptions, function_tool
 from livekit.agents.voice.room_io import AudioInputOptions, RoomOptions
 
 PHONIC = "phonic_v1_1"
-OPAL = "opal-v3-preview"
+OPAL = "opal-v3.0-preview"
 GPT = "gpt-live-1.2"
 ASTRA = "gpt-6.3-astra"
 GEMINI = "gemini-live-duplex-1"

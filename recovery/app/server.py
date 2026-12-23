@@ -45,10 +45,10 @@ async def private(req, handler):
     return res
 
 
-def build(root, password):
+def build(root, password, *, native_factory=None):
     if not password or len(password) < 8:
         raise ValueError("Provide a private offline entry code (8+ characters)")
-    runtime = Runtime(root, Studio())
+    runtime = Runtime(root, Studio(), native_factory=native_factory)
     attempts = collections.deque()
     lock = asyncio.Lock()
 
@@ -144,7 +144,9 @@ def build(root, password):
                         "paused": x.idle.paused,
                         "goals": {} if x.reverify else x.goals.read().get("goals", {}),
                         "input": x.voice.frames if x.voice else None,
-                        "models": [
+                        "models": ["Opal · loopback", "Pydantic AI · FunctionModel"]
+                        if x.native
+                        else [
                             "LiveKit · offline" if x.voice else "Chat · offline",
                             "Pydantic AI · FunctionModel",
                         ],

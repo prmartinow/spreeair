@@ -15,7 +15,8 @@ from domains.spreeair import service as airline
 
 
 class Runtime:
-    def __init__(self, root, studio):
+    def __init__(self, root, studio, *, native_factory=None):
+        self.native_factory = native_factory
         self.root = root
         self.studio = studio
         self.pages = Sessions(root / "pages")
@@ -58,7 +59,7 @@ class Runtime:
         x.reverify = bool(new.subject)
         x.idle.paused = paused
         self.active[new.page] = x
-        if not x.reverify and not paused:
+        if not x.reverify and not paused and not x.native:
             x.restart_lookups()
         return x
 
@@ -68,6 +69,7 @@ class Interaction:
         self.app = app
         self.call = call
         self.mode = mode
+        self.native = mode == "voice" and app.native_factory is not None
         self.lang = lang
         self.goals = Coordinator(app.graph, call.thread)
         self.speaking_goal = None
@@ -134,11 +136,15 @@ class Interaction:
         try:
             if self.mode == "voice":
                 if self.voice is None or self.voice.closed:
-                    self.voice = Voice(self.app.studio, self.call.thread)
+                    self.voice = (
+                        self.app.native_factory(self)
+                        if self.native
+                        else Voice(self.app.studio, self.call.thread)
+                    )
                     self.voice.activity = lambda: self.idle.activity("input", False)
                     await self.voice.start()
                 self.check()
-                return self.voice.ticket()
+                return {**self.voice.ticket(), "native": self.native}
             return {}
         finally:
             self.idle.activity("connect", False)
@@ -149,6 +155,8 @@ class Interaction:
                 self.search(goal["target"])
 
     def remind(self):
+        if self.native:
+            return
         self.offer = None
         if not self.reverify and (key := self.goals.reminder(True)):
             self.spawn(
@@ -315,6 +323,8 @@ class Interaction:
         return "verified"
 
     def message(self, text, seen=None):
+        if self.native:
+            raise Denied()
         self.check()
         if self.idle.paused:
             raise Denied()

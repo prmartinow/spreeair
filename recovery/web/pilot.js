@@ -97,9 +97,9 @@ function renderCall(){
   $("setup").hidden=!!x;$("active").hidden=!x;$("mini").hidden=!x||panel==="hotline";
   $("miniMute").hidden=$("mute").hidden=$("interrupt").hidden=!x||x.chat;
   $("resume").hidden=!x?.paused;$("mute").disabled=$("miniMute").disabled=!!x?.paused;
-  $("chatForm").hidden=!x;$("chatInput").disabled=$("sendChat").disabled=!x||x.paused;
+  $("chatForm").hidden=!x||x.native;$("chatInput").disabled=$("sendChat").disabled=!x||x.paused;
   $("status").textContent=!x?tr("Call or start a chat","Anrufen oder schreiben"):x.paused?label("pause"):x.chat?"Chat":tr("In call","Im Gespräch");
-  $("hint").textContent=!x||x.chat?tr("Your microphone stays off in chat.","Im Chat bleibt das Mikrofon aus."):tr("Type your lines. Listen to the reply.","Tippe deine Beiträge und höre die Antwort.");
+  $("hint").textContent=!x||x.chat?tr("Your microphone stays off in chat.","Im Chat bleibt das Mikrofon aus."):x.native?tr("Local simulated provider · audio only","Lokale Simulation · nur Audio"):tr("Type your lines. Listen to the reply.","Tippe deine Beiträge und höre die Antwort.");
   $("mode").textContent=x?.paused?tr("Resume to continue.","Fortsetzen, um weiterzumachen."):"";
   $("miniMute").textContent=x?.muted?tr("Unmute","Ton an"):tr("Mute","Stumm");
   $("mute").querySelector("span").textContent=$("miniMute").textContent;
@@ -189,7 +189,7 @@ $("setup").onsubmit=async e=>{
   try{
     if(!chat){x.context=new AudioContext();await x.context.resume()}
     const d=await request("start",{consent:true,mode:chat?"chat":"voice",lang:$("language").value});
-    generation=d.generation;
+    generation=d.generation;x.native=!!d.native;
     renderCall();draw();watch(x);await media(x,d);
   }catch(err){await end();failure(err)}
 };

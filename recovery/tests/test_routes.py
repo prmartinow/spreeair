@@ -35,10 +35,10 @@ def test_opal():
         api_key="offline",
         organization_id="example",
         vendor_id="example",
-        model="opal-v3-preview",
+        model="opal-v3.0-preview",
         max_retries=0,
     )
-    assert m.model == "opal-v3-preview"
+    assert m.model == "opal-v3.0-preview"
     assert m._opts.max_retries == 0
 
 

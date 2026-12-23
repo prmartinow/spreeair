@@ -84,12 +84,12 @@ async def audio(text, lang):
 
 
 class Voice:
-    def __init__(self, studio, name):
+    def __init__(self, studio, name, *, scripted=True):
         self.studio = studio
         self.name = name
         self.identity = secrets.token_hex(16)
         self.room = rtc.Room()
-        self.session = AgentSession(turn_detection="manual")
+        self.session = AgentSession(turn_detection="manual") if scripted else None
         self.closed = False
         self.frames = 0
         self.activity = None
@@ -153,7 +153,8 @@ class Voice:
         self.closed = True
         if hasattr(self, "listener"):
             self.listener.cancel()
-        await self.session.aclose()
+        if self.session:
+            await self.session.aclose()
         await self.room.disconnect()
         async with api.LiveKitAPI(URL, self.studio.key, self.studio.secret) as client:
             try:

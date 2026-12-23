@@ -180,7 +180,7 @@ async def exercise(studio, kind):
     server = web.Application()
     path = "/v1/live/sessions" if gpt else "/interactions/live"
     if kind == OPAL:
-        path = "/api/v1/vendors/test/organizations/test/realtime/" + OPAL
+        path = "/api/v1/vendors/test/organizations/test/realtime/opal-v3.0-preview"
     if kind == PHONIC:
         path = "/v1/sts/ws"
     server.router.add_get(path, socket)
