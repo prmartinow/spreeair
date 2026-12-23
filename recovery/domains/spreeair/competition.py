@@ -55,7 +55,10 @@ class CompetitionReads:
                 await self.sleep(delay)
         raise Unavailable()
 
-    async def verify(self, first, last, year, city, flight, current):
+    async def verify(self, *args, **kwargs):
+        return (await self.match(*args, **kwargs))["id"]
+
+    async def match(self, first, last, year, city, flight, current):
         deadline = self.clock() + 3
         result = await self.get(
             "passagiere", deadline, current, {"vorname": first, "nachname": last}
@@ -88,4 +91,4 @@ class CompetitionReads:
         rules = await self.get("regeln", deadline, current)
         if rules.get("version") != "v3" or not rules.get("regeln"):
             raise Unavailable()
-        return match[0]["id"]
+        return match[0]
