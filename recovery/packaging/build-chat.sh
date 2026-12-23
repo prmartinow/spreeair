@@ -21,7 +21,7 @@ cp ../web/{style.css,live.css,language.js,dm-sans.woff2,mark.svg} "$ctx/src/web/
 chmod -R u=rwX,go=rX "$ctx/src"
 cp packaging/Containerfile.chat "$ctx/Containerfile"
 tag="localhost/spreeair/chat-demo:$rev"
-podman build --http-proxy=false --format oci --platform linux/amd64 --pull=never --network=none --timestamp 0 \
+podman --cgroup-manager=cgroupfs build --http-proxy=false --format oci --platform linux/amd64 --pull=never --network=none --timestamp 0 \
     --label "org.opencontainers.image.revision=$rev" --tag "$tag" "$ctx"
-podman save --format oci-archive --output "$out/chat-$rev.oci.tar" "$tag"
+podman --cgroup-manager=cgroupfs save --format oci-archive --output "$out/chat-$rev.oci.tar" "$tag"
 tar -xOf "$out/chat-$rev.oci.tar" index.json
