@@ -13,7 +13,7 @@ from pathlib import Path
 
 import aiohttp
 from aiohttp import web
-from livekit import rtc
+from livekit import api, rtc
 
 from adapters.voice import CACHE, URL, Studio
 from private_caller import ADMIT, MIC, Caller, pipe
@@ -180,6 +180,66 @@ async def exercise(root):
             }
         )
 
+    def held_token(who):
+        return (
+            api.AccessToken(server.key, server.secret)
+            .with_identity(who)
+            .with_grants(
+                api.VideoGrants(
+                    room_join=True,
+                    room=room,
+                    can_publish=False,
+                    can_subscribe=False,
+                    can_publish_data=False,
+                    can_update_own_metadata=False,
+                )
+            )
+            .to_jwt()
+        )
+
+    async def grant():
+        async with api.LiveKitAPI(URL, server.key, server.secret, failover=False) as lk:
+            while True:
+                people = (
+                    await lk.room.list_participants(
+                        api.ListParticipantsRequest(room=room)
+                    )
+                ).participants
+                if len(people) == 2:
+                    break
+                await asyncio.sleep(0.04)
+            assert {p.identity for p in people} == {identity, "voice"}
+            for p in people:
+                assert (
+                    not p.permission.can_publish
+                    and not p.permission.can_subscribe
+                    and not p.tracks
+                )
+            await asyncio.sleep(0.45)
+            for who in ("voice", identity):
+                await lk.room.update_participant(
+                    api.UpdateParticipantRequest(
+                        room=room,
+                        identity=who,
+                        permission=api.ParticipantPermission(
+                            can_publish=True,
+                            can_subscribe=True,
+                            can_publish_sources=[MIC],
+                        ),
+                    )
+                )
+                result = await lk.room.get_participant(
+                    api.RoomParticipantIdentity(room=room, identity=who)
+                )
+                assert result.sid == next(p.sid for p in people if p.identity == who)
+                assert result.permission.can_publish and list(
+                    result.permission.can_publish_sources
+                ) == [MIC]
+                if who == "voice":
+                    await asyncio.sleep(0.25)
+                    assert tracks.empty()
+            print("PASS closed join then staggered grants with stable SIDs", flush=True)
+
     async def edge(req):
         calls.append("upgrade")
         assert (
@@ -192,7 +252,7 @@ async def exercise(root):
             http.ws_connect(
                 URL + "/rtc/v1",
                 params=req.query,
-                headers={"Authorization": "Bearer " + server.token(room, identity)},
+                headers={"Authorization": "Bearer " + held_token(identity)},
             ) as back,
         ):
             front = web.WebSocketResponse()
@@ -246,9 +306,10 @@ async def exercise(root):
             await web.TCPSite(runner, IP, port, ssl_context=tls).start()
         await asyncio.sleep(0.45)
         assert server.server.returncode is None
-        await peer.connect(URL, server.token(room, "voice"))
+        await peer.connect(URL, held_token("voice"))
         caller = Caller(IP, DNS, "voice", expiry, root)
         async with asyncio.timeout(19), asyncio.TaskGroup() as group:
+            group.create_task(grant())
             group.create_task(echo())
             group.create_task(
                 packaged(root, expiry) if os.getenv("TEST_PACKAGE") else caller.run()

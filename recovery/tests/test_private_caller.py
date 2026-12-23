@@ -99,3 +99,57 @@ def test_tcp_selected_only():
     stats.subscriber_stats = []
     with pytest.raises(PermissionError):
         selected(stats, "192.0.2.1")
+
+
+def test_closed_or_mic_only():
+    from private_caller import MIC, ready
+
+    p = SimpleNamespace(
+        hidden=False,
+        can_subscribe_metrics=False,
+        can_publish_data=False,
+        can_update_metadata=False,
+        can_manage_agent_session=False,
+        can_publish=False,
+        can_subscribe=False,
+        can_publish_sources=[],
+    )
+    assert not ready(p)
+    p.can_subscribe = True
+    with pytest.raises(PermissionError):
+        ready(p)
+    p.can_publish = True
+    p.can_publish_sources = [MIC]
+    assert ready(p)
+    for name in (
+        "can_publish_data",
+        "can_manage_agent_session",
+        "can_update_metadata",
+        "hidden",
+        "can_subscribe_metrics",
+    ):
+        setattr(p, name, True)
+        with pytest.raises(PermissionError):
+            ready(p)
+        setattr(p, name, False)
+
+
+def test_no_worker_substitution_during_hold():
+    from unittest.mock import patch
+
+    from private_caller import wait_for_grants
+
+    async def check():
+        me = SimpleNamespace(sid="local", permissions=None)
+        peer = SimpleNamespace(sid="worker1", permissions=None)
+        room = SimpleNamespace(
+            local_participant=me, remote_participants={"voice": peer}
+        )
+        with patch("private_caller.ready", return_value=False):
+            task = asyncio.create_task(wait_for_grants(room, "voice", asyncio.Event()))
+            await asyncio.sleep(0)
+            peer.sid = "worker2"
+            with pytest.raises(PermissionError):
+                await asyncio.wait_for(task, 1)
+
+    asyncio.run(check())

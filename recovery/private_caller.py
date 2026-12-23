@@ -100,6 +100,46 @@ def microphone(p):
     )
 
 
+def ready(p):
+    # Both sides join with no media rights. Reject anything other than that
+    # closed state or the exact final microphone grant.
+    require(
+        not (
+            p.hidden
+            or p.can_subscribe_metrics
+            or p.can_publish_data
+            or p.can_update_metadata
+            or p.can_manage_agent_session
+        )
+    )
+    if not p.can_publish and not p.can_subscribe and not p.can_publish_sources:
+        return False
+    require(microphone(p))
+    return True
+
+
+async def wait_for_grants(room, worker, changed):
+    me = room.local_participant
+    caller_sid = me.sid
+    worker_sid = None
+    while True:
+        require(
+            not changed.is_set()
+            and me.sid == caller_sid
+            and set(room.remote_participants) <= {worker}
+        )
+        allowed = ready(me.permissions)
+        peer = room.remote_participants.get(worker)
+        if peer is not None:
+            worker_sid = worker_sid or peer.sid
+            require(worker_sid and peer.sid == worker_sid)
+            if ready(peer.permissions) and allowed:
+                return peer
+        elif worker_sid:
+            raise PermissionError()
+        await asyncio.sleep(0.035)
+
+
 def digest(sid):
     return hashlib.sha256(sid.encode("ascii")).hexdigest()[:16]
 
@@ -222,12 +262,13 @@ class Caller:
         tracks = asyncio.Queue()
         changed = asyncio.Event()
         room.on("track_subscribed", lambda *args: tracks.put_nowait(args))
+        room.on("participant_disconnected", lambda *_: changed.set())
         room.on("reconnecting", lambda *_: changed.set())
         room.on("reconnected", lambda *_: changed.set())
         room.on("disconnected", lambda *_: changed.set())
         source = stream = sender = None
         try:
-            async with asyncio.timeout(12):
+            async with asyncio.timeout(30):
                 await room.connect(
                     url, self.local, options=rtc.RoomOptions(auto_subscribe=False)
                 )
@@ -236,17 +277,8 @@ class Caller:
                     room.name == join["room"]
                     and me.identity == join["identity"]
                     and me.sid
-                    and microphone(me.permissions)
                 )
-                while True:
-                    require(
-                        not changed.is_set()
-                        and set(room.remote_participants) <= {self.worker}
-                    )
-                    peer = room.remote_participants.get(self.worker)
-                    if peer and peer.sid and microphone(peer.permissions):
-                        break
-                    await asyncio.sleep(0.035)
+                peer = await wait_for_grants(room, self.worker, changed)
                 audit(
                     "bound",
                     room=digest(await room.sid),
@@ -280,8 +312,8 @@ class Caller:
                         require(
                             room.remote_participants.get(self.worker) is peer
                             and len(room.remote_participants) == 1
-                            and microphone(me.permissions)
-                            and microphone(peer.permissions)
+                            and ready(me.permissions)
+                            and ready(peer.permissions)
                         )
                         await source.capture_frame(rtc.AudioFrame(buf, 24000, 1, 480))
 
