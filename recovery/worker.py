@@ -1,4 +1,4 @@
-"""One explicitly dispatched, offline GPT-Live job. No serving-mode enrollment."""
+"""One explicitly dispatched, offline voice job. No serving-mode enrollment."""
 
 import asyncio
 import json
@@ -18,10 +18,10 @@ from livekit import rtc
 from livekit.agents import AgentServer, AutoSubscribe, WorkerPermissions, cli
 from livekit.protocol import agent
 
-from adapters.native import ASTRA, GPT, NativeSession
+from adapters.native import ASTRA, GPT, OPAL, NativeSession
 from domains.spreeair.service import answer
+from worker_profile import MODEL, NAME, OPAL_BINDING
 
-NAME = "spreeair-speedair-openai"
 ROOT = Path("/run/spreeair-livekit")
 PROVIDER = Path("/run/credentials/openai/OPENAI_API_KEY")
 SIGNAL = "ws://127.0.0.1:7880"
@@ -154,7 +154,14 @@ class Lease:
         return state
 
 
+def opal_binding():
+    values = {k: v for k, v in os.environ.items() if k.startswith("DEEPSLATE_")}
+    require(values == OPAL_BINDING)
+    return values
+
+
 def check_environment(digest=None):
+    opal_binding()
     for name in os.environ:
         if name.startswith(("LIVEKIT_", "OPENAI_", "AZURE_OPENAI_", "LK_OPENAI_")):
             require(digest is not None and name in ("LIVEKIT_TOKEN", "LIVEKIT_URL"))
@@ -341,10 +348,22 @@ async def run_job(ctx):
             for publication in caller.track_publications.values():
                 subscribe(publication, caller)
             require(current())
-            key = protected(PROVIDER)
+            if MODEL == OPAL:
+                binding = opal_binding()
+                key = binding["DEEPSLATE_API_KEY"]
+                options = {
+                    "opal": (
+                        binding["DEEPSLATE_VENDOR_ID"],
+                        binding["DEEPSLATE_ORGANIZATION_ID"],
+                        binding["DEEPSLATE_HOSTED_VOICE_ID"],
+                    )
+                }
+            else:
+                require(MODEL == GPT)
+                key = protected(PROVIDER)
+                options = {"observe": Evidence(halt)}
             require(key == "offline")
             session = NativeSession(deadline, current, lambda *_: None)
-            evidence = Evidence(halt)
 
             async def lookup(topic):
                 return answer(topic, "en")
@@ -352,12 +371,13 @@ async def run_job(ctx):
             await session.start(
                 room,
                 lease.caller,
-                GPT,
+                MODEL,
                 key,
                 lookup,
                 "en",
                 fixture=8787,
-                observe=evidence,
+                session_host=False,
+                **options,
             )
             session.session.on("error", halt)
             session.session.on("close", halt)

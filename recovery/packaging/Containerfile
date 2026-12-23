@@ -8,6 +8,6 @@ RUN --mount=type=bind,source=wheelhouse,target=/wheels,ro \
     && python -m pip check
 COPY --chmod=0644 adapters/__init__.py adapters/native.py ./adapters/
 COPY --chmod=0644 domains/spreeair/service.py domains/spreeair/cases.py ./domains/spreeair/
-COPY --chmod=0644 worker.py ./
+COPY --chmod=0644 worker.py worker_profile.py ./
 USER 10001:10001
 ENTRYPOINT ["python", "-m", "worker", "start"]

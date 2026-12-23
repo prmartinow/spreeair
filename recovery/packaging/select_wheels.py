@@ -1,6 +1,7 @@
 """Extract the audited Linux/amd64 worker subset from the full hashed lock."""
 
 import re
+import sys
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
@@ -12,8 +13,13 @@ for row in (
         name, *hashes = row.split()
         pins[name.lower().replace("_", "-")] = set(hashes)
 
+manifest = {
+    (): "wheels.sha256",
+    ("openai",): "wheels.sha256",
+    ("opal",): "opal-wheels.sha256",
+}[tuple(sys.argv[1:])]
 seen = set()
-for line in (root / "packaging/wheels.sha256").read_text().splitlines():
+for line in (root / "packaging" / manifest).read_text().splitlines():
     digest, wheel = line.split()
     package, version, _ = wheel.split("-", 2)
     name = package.lower().replace("_", "-") + "==" + version

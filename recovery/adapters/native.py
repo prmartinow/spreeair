@@ -181,6 +181,7 @@ class NativeSession:
         fixture=None,
         opal=None,
         observe=None,
+        session_host=True,
     ):
         if (
             self.boundary
@@ -207,7 +208,7 @@ class NativeSession:
                 agent=ReadOnlyAgent(self.valid, lookup, lang),
                 room=room,
                 record=False,
-                session_host=observe is None,
+                session_host=session_host and observe is None,
                 room_options=RoomOptions(
                     participant_identity=participant,
                     close_on_disconnect=False,
