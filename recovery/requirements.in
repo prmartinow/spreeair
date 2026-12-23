@@ -1,0 +1,16 @@
+livekit-agents==1.9.6
+livekit-plugins-google==1.9.6
+google-genai==3.2.0
+livekit==1.2.1
+livekit-api==2.0.1
+livekit-protocol==2.0.1
+livekit-plugins-phonic==1.9.6
+livekit-plugins-openai==1.9.6
+deepslate-livekit
+langgraph
+langgraph-checkpoint-sqlite
+pydantic-ai-slim[openai]==2.83.0
+dbos==3.9.0
+aiohttp
+pytest
+ruff
