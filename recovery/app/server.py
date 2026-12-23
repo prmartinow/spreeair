@@ -1,10 +1,11 @@
-"""Non-deployable private rehearsal. No live or public listener mode."""
+"""Shared hotline UI. The default launcher is restricted to local rehearsal."""
 
 import asyncio
 import collections
 import contextlib
 import hmac
 import os
+import tempfile
 import time
 import weakref
 from pathlib import Path
@@ -12,7 +13,6 @@ from pathlib import Path
 from aiohttp import web
 
 from adapters import journal
-from adapters.voice import CACHE, Studio
 from app.runtime import Runtime
 from core.session import Denied
 
@@ -22,7 +22,7 @@ ASSETS = {
     for f in ("style.css", "live.css", "language.js", "mark.svg", "dm-sans.woff2")
 }
 ASSETS.update({f: HERE / "web" / f for f in ("index.html", "pilot.css", "pilot.js")})
-ASSETS["livekit.js"] = CACHE / "livekit.js"
+ASSETS["livekit.js"] = HERE.parent / ".cache/livekit.js"
 
 
 @web.middleware
@@ -46,10 +46,47 @@ async def private(req, handler):
     return res
 
 
-def build(root, password, *, native_factory=None):
+def build(root, password, *, native_factory=None, demo=False):
     if not password or len(password) < 8:
         raise ValueError("Provide a private offline entry code (8+ characters)")
-    runtime = Runtime(root, Studio(), native_factory=native_factory)
+    studio = None
+    if not demo:
+        from adapters.voice import Studio
+
+        studio = Studio()
+    elif native_factory is not None:
+        raise ValueError("No media in the chat demo")
+    runtime = Runtime(root, studio, native_factory=native_factory)
+    # A browser session owns its fictional passenger state. Only the opaque
+    # page lookup and deterministic workflow database are process-wide.
+    sandboxes = {}
+
+    def discard(page):
+        entry = sandboxes.pop(page, None)
+        if entry:
+            work, sandbox = entry
+            for conn in (
+                sandbox.pages.conn,
+                sandbox.graph.db,
+                sandbox.cases.db,
+                sandbox.outbox.db,
+            ):
+                conn.close()
+            work.cleanup()
+
+    def admit():
+        if not demo:
+            return runtime.pages.admit()
+        if len(sandboxes) >= 12:
+            raise Denied()
+        work = tempfile.TemporaryDirectory(dir=root)
+        path = Path(work.name)
+        journal.initialize_actions(path)
+        sandbox = Runtime(path, None)
+        token = sandbox.pages.admit()
+        sandboxes[sandbox.pages.key(token)] = (work, sandbox)
+        return token
+
     attempts = collections.deque()
     locks = weakref.WeakValueDictionary()
 
@@ -72,8 +109,14 @@ def build(root, password, *, native_factory=None):
             if not hmac.compare_digest(data["password"].encode(), password.encode()):
                 attempts.append(now)
                 raise Denied()
-            return web.json_response({"page": runtime.pages.admit(), "generation": 0})
+            return web.json_response({"page": admit(), "generation": 0})
         page = runtime.pages.key(req.headers.get("X-Page", ""))
+        instance = sandboxes[page][1] if demo else runtime
+        if demo and (
+            op in ("rejoin", "playback", "interrupt")
+            or (op == "start" and data.get("mode") != "chat")
+        ):
+            raise Denied()
         gen = data.pop("generation", None)
         if type(gen) != int:
             raise Denied()
@@ -94,15 +137,19 @@ def build(root, password, *, native_factory=None):
         if schema.get(op) != set(data) or data.get("lang", "en") not in ("en", "de"):
             raise Denied()
         async with lock_for(page):
-            call = runtime.pages.get(page, gen)
+            if demo and page not in sandboxes:
+                raise Denied()
+            call = instance.pages.get(page, gen)
             if op == "directory":
-                return web.json_response(runtime.directory())
-            x = runtime.active.get(page)
+                return web.json_response(instance.directory())
+            x = instance.active.get(page)
             if op in ("end", "logout"):
-                runtime.pages.end(call, logout=op == "logout")
-                runtime.active.pop(page, None)
+                instance.pages.end(call, logout=op == "logout")
+                instance.active.pop(page, None)
                 if x:
                     await x.finish()
+                if op == "logout":
+                    discard(page)
                 return web.json_response({"generation": gen + 1})
             if op == "start":
                 if (
@@ -111,19 +158,19 @@ def build(root, password, *, native_factory=None):
                     or data["consent"] is not True
                 ):
                     raise Denied()
-                x = runtime.open(call, data["mode"], data["lang"])
+                x = instance.open(call, data["mode"], data["lang"])
                 try:
                     ticket = await x.connect()
                 except Exception:
-                    runtime.pages.end(x.call, logout=True)
-                    runtime.active.pop(page, None)
+                    instance.pages.end(x.call, logout=True)
+                    instance.active.pop(page, None)
                     await x.finish()
                     raise
                 return web.json_response({"generation": gen + 1, **ticket})
             if call.thread and not x and op == "events":
                 return web.json_response({"restore": True})
             if op == "restore":
-                x = runtime.recover(call, data["lang"])
+                x = instance.recover(call, data["lang"])
                 paused = x.idle.paused
                 ticket = {} if paused else await x.connect()
                 if not paused:
@@ -139,7 +186,7 @@ def build(root, password, *, native_factory=None):
             if not x or x.call != call:
                 raise Denied()
             x.check()
-            runtime.pages.check(call, renew=True)
+            instance.pages.check(call, renew=True)
             if op == "events":
                 return web.json_response(
                     {
@@ -151,7 +198,7 @@ def build(root, password, *, native_factory=None):
                         "models": ["Opal · loopback", "Pydantic AI · FunctionModel"]
                         if x.native
                         else [
-                            "LiveKit · offline" if x.voice else "Chat · offline",
+                            "LiveKit · offline" if x.voice else "Chat · scripted",
                             "Pydantic AI · FunctionModel",
                         ],
                         "usage": x.usage.snapshot(),
@@ -185,7 +232,7 @@ def build(root, password, *, native_factory=None):
                 return web.json_response(ticket)
             return web.json_response({})
 
-    async def check_idle(page, x):
+    async def check_idle(runtime, page, x):
         guard = lock_for(page)
         if guard.locked():
             return
@@ -201,43 +248,89 @@ def build(root, password, *, native_factory=None):
                     runtime.pages.end(x.call, logout=True)
                 await x.finish()
 
+    def instances():
+        return [s for _, s in sandboxes.values()] if demo else [runtime]
+
     async def sweep():
         while True:
             await asyncio.sleep(0.2)
             await asyncio.gather(
-                *(check_idle(p, x) for p, x in list(runtime.active.items()))
+                *(
+                    check_idle(s, p, x)
+                    for s in instances()
+                    for p, x in list(s.active.items())
+                )
             )
-            with runtime.pages.conn:
-                runtime.pages.conn.execute(
-                    "delete from links where deadline<=?", (time.time(),)
-                )
-                runtime.pages.conn.execute(
-                    "delete from pages where expires<=?", (time.time(),)
-                )
+            for s in instances():
+                with s.pages.conn:
+                    s.pages.conn.execute(
+                        "delete from links where deadline<=?", (time.time(),)
+                    )
+                    s.pages.conn.execute(
+                        "delete from pages where expires<=? or deadline<=?",
+                        (time.time(), time.time()),
+                    )
+            for page, (_, s) in list(sandboxes.items()):
+                if (
+                    not lock_for(page).locked()
+                    and not s.active
+                    and not s.pages.conn.execute("select 1 from pages").fetchone()
+                ):
+                    discard(page)
 
     async def resources(app):
-        await runtime.studio.start()
+        if studio:
+            await studio.start()
         task = asyncio.create_task(sweep())
         try:
             yield
         finally:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
-            for x in runtime.active.values():
-                await x.finish()
-            await runtime.studio.stop()
+            for s in instances():
+                for x in s.active.values():
+                    await x.finish()
+            for page in list(sandboxes):
+                discard(page)
+            if studio:
+                await studio.stop()
 
     async def asset(req):
         name = req.match_info.get("file", "index.html")
+        if demo and name == "livekit.js":
+            raise web.HTTPNotFound()
+        if demo and name == "index.html":
+            html = (
+                ASSETS[name]
+                .read_text()
+                .replace('<script defer src="./assets/livekit.js"></script>', "")
+            )
+            return web.Response(
+                text=html.replace(
+                    '<html lang="de">', '<html lang="de" data-demo="chat">'
+                ),
+                content_type="text/html",
+            )
         if name not in ASSETS:
             raise web.HTTPNotFound()
         return web.FileResponse(ASSETS[name])
 
-    app = web.Application(middlewares=[private], client_max_size=8192)
+    prefix = "/spreeair" if demo else ""
+    if demo:
+        from app.demo import protected
+    app = web.Application(
+        middlewares=[protected if demo else private], client_max_size=8192
+    )
+    if demo:
+
+        async def health(req):
+            return web.Response(text="ok")
+
+        app.router.add_get("/healthz", health)
     app.cleanup_ctx.append(resources)
-    app.router.add_get("/", asset)
-    app.router.add_get("/assets/{file}", asset)
-    app.router.add_post("/api/{op}", api)
+    app.router.add_get(prefix + "/", asset)
+    app.router.add_get(prefix + "/assets/{file}", asset)
+    app.router.add_post(prefix + "/api/{op}", api)
     return app
 
 

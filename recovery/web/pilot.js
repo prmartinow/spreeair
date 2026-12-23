@@ -1,5 +1,22 @@
 const $ = id => document.getElementById(id);
 const tr = (en,de) => $("language").value === "en" ? en : de;
+const demo=document.documentElement.dataset.demo==="chat";
+if(demo){
+  $("start").hidden=true;
+  function copy(selector,en,de){
+    const element=document.querySelector(selector);
+    element.dataset.en=en;
+    element.dataset.enOriginal=de;
+    element.textContent=tr(en,de);
+  }
+  copy("#gate .eyebrow span","PRIVATE CHAT DEMO","PRIVATE CHAT-DEMO");
+  copy(".demo","Chat · Fictional bookings","Chat · Fiktive Buchungen");
+  copy("footer div","Scripted chat · Demo","Skriptbasierter Chat · Demo");
+  copy("#welcome","Try the scripted rebooking assistant in English or German.","Teste die Umbuchung mit vorgegebenen Antworten auf Deutsch oder Englisch.");
+  copy("#status","Start a chat","Chat starten");
+  copy("#privacy","Use only the fictional details under Passengers. Try “Berlin”, then “Actually Hamburg, and can I bring two bags?” This scripted demo makes no real bookings. Session data is temporary. End the session to clear your chat.","Nutze nur die fiktiven Angaben unter Passagiere. Probiere „Berlin“ und dann „Doch Hamburg, und darf ich zwei Gepäckstücke mitnehmen?“ Die Demo nutzt vorgegebene Antworten und bucht nichts. Die Daten sind temporär. Abmelden löscht den Chat.");
+  copy("#setup label span","I agree to temporary processing for this demo.","Ich stimme der vorübergehenden Verarbeitung für diese Demo zu.");
+}
 let page="", generation=0, current=null, directory=[], index=0, panel="hotline";
 const opened = new Set(), scroll = new Map();
 const wave=$("wave"),pen=wave.getContext("2d");
@@ -25,7 +42,7 @@ function describe(box){
 function node(tag,text){const n=document.createElement(tag); n.textContent=text; return n}
 async function request(op, body={}) {
   const snapshot=page,gen=generation;
-  const response=await fetch("/api/"+op,{method:"POST",headers:{"Content-Type":"application/json","X-Page":page},
+  const response=await fetch("./api/"+op,{method:"POST",headers:{"Content-Type":"application/json","X-Page":page},
     body:JSON.stringify(op==="entry"?body:{...body,generation})});
   if(snapshot!==page||gen!==generation)throw Error("stale");
   if(!response.ok)throw Error(String(response.status));
@@ -98,7 +115,7 @@ function renderCall(){
   $("miniMute").hidden=$("mute").hidden=$("interrupt").hidden=!x||x.chat;
   $("resume").hidden=!x?.paused;$("mute").disabled=$("miniMute").disabled=!!x?.paused;
   $("chatForm").hidden=!x||x.native;$("chatInput").disabled=$("sendChat").disabled=!x||x.paused;
-  $("status").textContent=!x?tr("Call or start a chat","Anrufen oder schreiben"):x.paused?label("pause"):x.chat?"Chat":tr("In call","Im Gespräch");
+  $("status").textContent=!x?demo?tr("Start a chat","Chat starten"):tr("Call or start a chat","Anrufen oder schreiben"):x.paused?label("pause"):x.chat?"Chat":tr("In call","Im Gespräch");
   $("hint").textContent=!x||x.chat?tr("Your microphone stays off in chat.","Im Chat bleibt das Mikrofon aus."):x.native?tr("Local simulated provider · audio only","Lokale Simulation · nur Audio"):tr("Type your lines. Listen to the reply.","Tippe deine Beiträge und höre die Antwort.");
   $("mode").textContent=x?.paused?tr("Resume to continue.","Fortsetzen, um weiterzumachen."):"";
   $("miniMute").textContent=x?.muted?tr("Unmute","Ton an"):tr("Mute","Stumm");
@@ -180,11 +197,11 @@ async function watch(x){
   }else if(!x.resuming&&!data.restore)update(x,data)}catch(e){failure(e)}
   if(x===current&&!x.ending)x.timer=setTimeout(()=>watch(x),300);
 }
-$("consent").onchange=()=>{$("start").disabled=$("chat").disabled=!$("consent").checked};
+$("consent").onchange=()=>{$("chat").disabled=!$("consent").checked;$("start").disabled=demo||$("chat").disabled};
 $("setup").onsubmit=async e=>{
   e.preventDefault();
   if(current||!$("consent").checked)return;
-  const chat=e.submitter===$("chat");
+  const chat=demo||e.submitter===$("chat");
   const x=current={chat,muted:false,paused:false,last:0,start:performance.now()};
   try{
     if(!chat){x.context=new AudioContext();await x.context.resume()}

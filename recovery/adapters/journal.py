@@ -12,7 +12,7 @@ def connect(path):
     return sqlite3.connect(path, timeout=5)
 
 
-def setup(root):
+def initialize_actions(root):
     root = Path(root).resolve()
     for file, sql in [
         (
@@ -27,6 +27,11 @@ def setup(root):
     ]:
         with connect(root / file) as db:
             db.execute(sql)
+
+
+def setup(root):
+    root = Path(root).resolve()
+    initialize_actions(root)
     DBOS(
         config={
             "name": "offline-recovery",

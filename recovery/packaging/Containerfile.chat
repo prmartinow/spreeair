@@ -1,0 +1,11 @@
+FROM docker.io/library/python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
+ENV HOME=/tmp PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+WORKDIR /app/recovery
+COPY --chmod=0644 chat.lock ./
+RUN --mount=type=bind,source=wheelhouse,target=/wheels,ro \
+    python -m pip --isolated install --disable-pip-version-check --no-index --find-links=/wheels \
+        --only-binary=:all: --require-hashes --no-deps --no-cache-dir --no-compile -r chat.lock \
+    && python -m pip check
+COPY src/ /app/
+USER 10001:10001
+ENTRYPOINT ["python", "-m", "app.chat"]

@@ -14,6 +14,7 @@ for row in (
         pins[name.lower().replace("_", "-")] = set(hashes)
 
 manifest = {
+    ("chat",): "chat-wheels.sha256",
     (): "wheels.sha256",
     ("openai",): "wheels.sha256",
     ("opal-trial",): "opal-wheels.sha256",

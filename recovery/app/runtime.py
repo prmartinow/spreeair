@@ -8,7 +8,6 @@ from adapters import journal
 from adapters.graph import Graph, Summaries
 from adapters.metrics import Intervals, Outbox
 from adapters.reason import Request, durable
-from adapters.voice import Voice
 from core.goals import Coordinator
 from core.playout import Playout
 from core.session import Denied, Idle, Sessions
@@ -141,6 +140,8 @@ class Interaction:
         try:
             if self.mode == "voice":
                 if self.voice is None or self.voice.closed:
+                    from adapters.voice import Voice
+
                     self.voice = (
                         self.app.native_factory(self)
                         if self.native

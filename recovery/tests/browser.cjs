@@ -1,6 +1,7 @@
 const {chromium}=require('playwright');
 const assert=require("node:assert/strict");
-const address='http://127.0.0.1:8797';
+const demo=process.env.CHAT_FIXTURE;
+const address=demo||'http://127.0.0.1:8797';
 (async()=>{
  const browser=await chromium.launch({args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--autoplay-policy=no-user-gesture-required']});
  try{
@@ -15,12 +16,13 @@ const address='http://127.0.0.1:8797';
    assert.equal(response.status(),403);
  }
  await anonymous.close();
- await p.goto(address);
+ await p.goto(address+'/');
  await p.fill("#code",process.env.REHEARSAL_PASSWORD);await p.click("#login button");
  const panel=id=>p.click('[data-panel="'+id+'"]');
  const send=async text=>{await p.fill("#chatInput",text);await p.click("#sendChat")};
  const wait=t=>p.locator("#transcript").getByText(t,{exact:false}).first().waitFor();
  await p.waitForSelector("#workspace");
+ if(demo) assert(await p.isHidden("#start"));
  for(const width of [320,360,1280]){
   await p.setViewportSize({width,height:900});
   for(const lang of ["en","de"]){
@@ -49,6 +51,13 @@ const address='http://127.0.0.1:8797';
  await send("Rückruf");await wait("kein echter Anruf");
  await send("ja");await wait("Rückruf bestätigt");await wait("Europe/Berlin");
  await p.selectOption("#language","en");await send("status");await wait("callback confirmed");
+ if(demo){
+   await p.click("#logout");await p.waitForSelector("#gate");
+   assert.deepEqual(errors,[]);
+   console.log("Protected chat, correction, baggage, simulated callback and logout passed");
+   return;
+ }
+
 
  await panel("developer");
  assert(!/Ergebnis|Assistenz/.test((await p.locator("#events summary").allTextContents()).join(" ")));

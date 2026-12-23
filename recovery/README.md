@@ -241,3 +241,30 @@ even on process loss. The caller waits for the edge to close established
 signaling so the independent reaper can be tested. The controller owns
 termination, deletion and recovery verification even if the caller fails.
 A local marker cannot protect against restore or authorize another attempt.
+
+### Password-protected chat preview
+
+The chat-only image serves the login page at https://demo.p12w.xyz/spreeair/.
+Keep the Host and path intact at the TLS gateway. Route only that prefix.
+The application requires a same-origin JSON login and issues a per-page
+capability in memory. Each page has a separate fictional passenger database.
+Use fictional inputs only. Logout discards the chat workspace. Structured
+simulated workflow metadata can remain in RAM until the replica stops.
+No production API, microphone, voice SDK, provider secret or persistent
+volume belongs in this deployment.
+
+Run from recovery/ with the pinned Python environment, Chromium and Playwright
+in the browser fixture cache. Use an isolated loopback-only network for tests.
+
+    python -m pytest -q
+    python -m tests.demo_browser
+    python packaging/select_wheels.py chat > ../.cache/demo/chat.lock
+    python -m pip download --only-binary=:all: --no-deps --require-hashes -r ../.cache/demo/chat.lock -d ../.cache/demo/wheelhouse
+    packaging/build-chat.sh ../.cache/demo
+
+Use one replica with an immutable digest, no service account token, UID/GID
+10001, read-only root, memory-backed /tmp and /dev/shm, no egress and
+gateway-only ingress on TCP 8080. Probe /healthz privately. Mount only the
+managed entry code read-only at /run/secrets/spreeair-demo/password.
+The image starts python -m app.chat and fails closed on a missing or invalid
+code. Remove the route first on rollback. Stop the replica to clear its RAM.
