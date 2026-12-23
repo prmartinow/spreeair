@@ -112,3 +112,32 @@ def test_restart_requires_verification(tmp_path):
             "create table actions(id text,scope text,terms text,state text,receipt text)"
         )
     asyncio.run(run())
+
+
+def test_multi_turn_same_name_and_conflicting_facts(tmp_path):
+    async def run():
+        app = Runtime(tmp_path, None)
+        a, b = enter(app), enter(app)
+        for x in (a, b):
+            await turn(x, "Alex Winter")
+            assert "birth year" in lines(x)[-1]
+            await turn(x, "1991")
+            assert "home city" in lines(x)[-1] and not x.record
+        await turn(a, "Bremen")
+        await turn(b, "Kiel")
+        assert a.record.city == "Bremen" and b.record.city == "Kiel"
+        c = enter(app)
+        await turn(c, "Alex Winter 1991")
+        await turn(c, "bags")
+        await turn(c, "Kiel")
+        assert not c.challenge.awaiting() and not c.record
+        await turn(c, "Sam Lee 1995 Potsdam SP101")
+        assert not c.record
+        await turn(c, "Sam Lee 1995 Potsdam")
+        assert c.record.name == "Sam Lee"
+
+    journal.setup(tmp_path)
+    try:
+        asyncio.run(run())
+    finally:
+        journal.DBOS.destroy()

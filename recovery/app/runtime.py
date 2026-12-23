@@ -13,6 +13,7 @@ from core.goals import Coordinator
 from core.playout import Playout
 from core.session import Denied, Idle, Sessions
 from domains.spreeair import service as airline
+from domains.spreeair.cases import Challenge
 
 
 class Runtime:
@@ -79,6 +80,7 @@ class Interaction:
         self.usage = Intervals(app.outbox)
         self.events = []
         self.record = None
+        self.challenge = Challenge()
         self.reverify = False
         self.offer = None
         self.jobs = set()
@@ -301,9 +303,11 @@ class Interaction:
         )
 
     def bind(self, text):
-        r = airline.identity(text)
         if self.record:
             return "restricted"
+        r = self.challenge.answer(text)
+        if self.challenge.awaiting():
+            return "city" if self.challenge.year else "details"
         if r is None or not airline.allowed(r):
             return "verify"
         if self.reverify:
@@ -354,6 +358,10 @@ class Interaction:
             self.interrupt()
         self.more = any(w in text.casefold() for w in ("detail", "explain", "erklär"))
         intents = airline.intent(text)
+        if self.challenge.continuation(text) and intents in (["help"], ["Berlin"]):
+            intents = ["identify"]
+        if intents != ["identify"]:
+            self.challenge.clear()
         if self.reverify and intents != ["identify"]:
             self.spawn(self.say(airline.answer("verify", self.lang)))
             return
@@ -432,6 +440,7 @@ class Interaction:
 
     async def close(self):
         self.usage.leave()
+        self.challenge.clear()
         self.app.pages.pause(self.call, True)
         self.offer = None
         if self.voice:

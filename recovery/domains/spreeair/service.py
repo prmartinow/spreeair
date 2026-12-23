@@ -73,9 +73,14 @@ def answer(code, lang, detail=False):
             "Von welchem Flughafen fliegst du ab?",
         ),
         "verify": (
-            "Please give your full name, birth year and home city together.",
-            "Bitte nenne vollständigen Namen, Geburtsjahr und Wohnort zusammen.",
+            "Please give your full name, birth year and home city.",
+            "Bitte nenne vollständigen Namen, Geburtsjahr und Wohnort.",
         ),
+        "details": (
+            "What are your birth year and home city?",
+            "Wie lauten dein Geburtsjahr und dein Wohnort?",
+        ),
+        "city": ("What is your home city?", "Wo wohnst du?"),
         "restricted": (
             "I can give general help or refer you to a specialist. I cannot share those details.",
             "Ich kann allgemein helfen oder an den Service verweisen. Diese Daten darf ich nicht teilen.",

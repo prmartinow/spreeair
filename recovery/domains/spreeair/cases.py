@@ -26,17 +26,78 @@ PEOPLE = (
 
 
 def verify(text):
-    # All clues must come from this utterance. Do not select among multiple names.
-    def has(word):
-        return re.search(
-            r"(?<!\w)" + re.escape(word.casefold()) + r"(?!\w)", text.casefold()
-        )
+    return Challenge().answer(text)
 
-    named = [r for r in PEOPLE if has(r.name)]
-    if not named or len({r.name for r in named}) != 1:
-        return None
-    matches = [r for r in named if has(r.year) and has(r.city)]
-    return matches[0] if len(matches) == 1 and matches[0].assisted else None
+
+class Challenge:
+    """Only collect volunteered fixture facts during one uninterrupted exchange."""
+
+    def __init__(self):
+        self.clear()
+
+    def clear(self):
+        self.name = None
+        self.year = None
+        self.until = 0
+
+    def awaiting(self):
+        return bool(self.name and time.monotonic() < self.until)
+
+    def answer(self, text):
+        s = " ".join(text.casefold().split()).strip(" .,!?")
+
+        def has(word):
+            return re.search(r"(?<!\w)" + re.escape(word.casefold()) + r"(?!\w)", s)
+
+        names = {r.name for r in PEOPLE if has(r.name)}
+        years = set(re.findall(r"(?<!\w)[12][0-9]{3}(?!\w)", s))
+        cities = {r.city for r in PEOPLE if has(r.city)}
+        flights = set(re.findall(r"\bsp[0-9]{3,5}\b", s))
+        if names or not self.awaiting():
+            self.clear()
+        if (
+            len(names) > 1
+            or len(years) > 1
+            or len(cities) > 1
+            or len(flights) > 1
+            or re.search(r"\b(not|or|nicht|oder|without|neither|instead)\b", s)
+        ):
+            self.clear()
+            return None
+        if names:
+            self.name = names.pop()
+            self.until = time.monotonic() + 30
+        if not self.name:
+            return None
+        if years:
+            year = years.pop()
+            if self.year and self.year != year:
+                self.clear()
+                return None
+            self.year = year
+        if not self.year or not cities:
+            return None
+        # The same public prompt is used for every name and every failed match.
+        matches = [
+            r
+            for r in PEOPLE
+            if r.name == self.name
+            and r.year == self.year
+            and r.city in cities
+            and (not flights or r.original.casefold() in flights)
+        ]
+        self.clear()
+        return matches[0] if len(matches) == 1 and matches[0].assisted else None
+
+    def continuation(self, text):
+        if not self.awaiting():
+            return False
+        return bool(
+            re.fullmatch(
+                r"(?:(?:[12][0-9]{3})[ ,]+)?(?:[12][0-9]{3}|[a-zA-ZäöüÄÖÜß-]+)[.!]?",
+                text.strip(),
+            )
+        )
 
 
 def eligible(row, expected, now):
