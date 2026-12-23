@@ -14,9 +14,9 @@ def test_reject_reconnect_redirect_and_expiry():
             try:
                 request = SimpleNamespace(method="GET")
                 if remaining > 0:
-                    await edge.claim(None, None, request)
+                    await edge.claim(request)
                 with pytest.raises(PermissionError):
-                    await edge.claim(None, None, request)
+                    await edge.claim(request)
                 assert edge.accepted == int(remaining > 0)
                 with pytest.raises(PermissionError):
                     await edge.deny()

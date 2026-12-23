@@ -23,14 +23,21 @@ class OneConnection:
         self.attempts = 0
         self.accepted = 0
         trace = aiohttp.TraceConfig()
-        trace.on_request_start.append(self.claim)
         trace.on_request_redirect.append(self.deny)
-        self.client = aiohttp.ClientSession(trace_configs=[trace], trust_env=False)
+        self.client = aiohttp.ClientSession(
+            trace_configs=[trace], middlewares=[self.before_send], trust_env=False
+        )
+
+    async def before_send(self, request, handler):
+        # aiohttp can retry an upgrade after the request-start event ran once.
+        # Middleware executes inside its retry loop, before each actual send.
+        await self.claim(request)
+        return await handler(request)
 
     async def deny(self, *args):
         raise PermissionError("transport change denied")
 
-    async def claim(self, session, ctx, params):
+    async def claim(self, params):
         self.attempts += 1
         if (
             self.attempts != 1

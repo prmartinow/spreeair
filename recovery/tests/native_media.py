@@ -214,7 +214,7 @@ async def exercise(studio, kind):
         for _ in range(300):
             await source.capture_frame(rtc.AudioFrame(pcm(400), 24000, 1, 480))
 
-    stream = sender = None
+    stream = sender = source = published = None
     try:
         await worker.connect(URL, studio.token(kind, "assistant"))
         await caller.connect(URL, studio.token(kind, "caller"))
@@ -230,7 +230,7 @@ async def exercise(studio, kind):
         )
         source = rtc.AudioSource(24000, 1)
         track = rtc.LocalAudioTrack.create_audio_track("microphone", source)
-        await caller.local_participant.publish_track(
+        published = await caller.local_participant.publish_track(
             track, rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_MICROPHONE)
         )
         sender = asyncio.create_task(speak())
@@ -269,6 +269,10 @@ async def exercise(studio, kind):
             await asyncio.gather(sender, return_exceptions=True)
         if stream:
             await stream.aclose()
+        if published:
+            await caller.local_participant.unpublish_track(published.sid)
+        if source:
+            await source.aclose()
         await x.close()
         await caller.disconnect()
         await worker.disconnect()
