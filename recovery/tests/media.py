@@ -1,6 +1,8 @@
 import asyncio
-from adapters.voice import Studio, Voice
+
 from livekit import rtc
+
+from adapters.voice import Studio, Voice
 
 
 async def run():
@@ -12,7 +14,9 @@ async def run():
         for _ in range(2):
             remote = rtc.Room()
             queue = asyncio.Queue()
-            remote.on("track_subscribed", lambda t, *_: queue.put_nowait(t))
+            remote.on(
+                "track_subscribed", lambda t, *_, queue=queue: queue.put_nowait(t)
+            )
             info = voice.ticket()
             await remote.connect(info["url"], info["ticket"])
             track = await asyncio.wait_for(queue.get(), 5)
