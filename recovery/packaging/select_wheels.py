@@ -16,6 +16,7 @@ for row in (
 manifest = {
     (): "wheels.sha256",
     ("openai",): "wheels.sha256",
+    ("opal-trial",): "opal-wheels.sha256",
     ("opal",): "opal-wheels.sha256",
 }[tuple(sys.argv[1:])]
 seen = set()

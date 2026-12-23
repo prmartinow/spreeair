@@ -1,7 +1,8 @@
-"""One explicitly dispatched, offline voice job. No serving-mode enrollment."""
+"""One explicitly dispatched, voice job. The image fixes the transport profile."""
 
 import asyncio
 import json
+import logging
 import os
 import re
 import signal
@@ -19,8 +20,9 @@ from livekit.agents import AgentServer, AutoSubscribe, WorkerPermissions, cli
 from livekit.protocol import agent
 
 from adapters.native import ASTRA, GPT, OPAL, NativeSession
+from adapters.opal import OpalSettings
 from domains.spreeair.service import answer
-from worker_profile import MODEL, NAME, OPAL_BINDING
+from worker_profile import MODEL, NAME, OPAL_BINDING, TRIAL
 
 ROOT = Path("/run/spreeair-livekit")
 PROVIDER = Path("/run/credentials/openai/OPENAI_API_KEY")
@@ -81,8 +83,12 @@ class Lease:
     mock_url: str
 
     def validate(self):
-        require(type(self.version) is int and self.version == 1 and self.mode == "mock")
-        require(self.livekit_url == SIGNAL and self.mock_url == MOCK)
+        require(type(self.version) is int and self.version == 1)
+        require(self.livekit_url == SIGNAL)
+        if TRIAL:
+            require(MODEL == OPAL and self.mode == "opal-trial" and self.mock_url == "")
+        else:
+            require(self.mode == "mock" and self.mock_url == MOCK)
         require(
             all(
                 valid_id(x)
@@ -156,11 +162,33 @@ class Lease:
 
 def opal_binding():
     values = {k: v for k, v in os.environ.items() if k.startswith("DEEPSLATE_")}
-    require(values == OPAL_BINDING)
+    if TRIAL:
+        require(
+            values.keys()
+            == {
+                "DEEPSLATE_API_KEY",
+                "DEEPSLATE_VENDOR_ID",
+                "DEEPSLATE_ORGANIZATION_ID",
+                "DEEPSLATE_HOSTED_VOICE_ID",
+            }
+        )
+        settings = OpalSettings.from_binding(values)
+        require(settings.key != "offline" and all(valid_id(x) for x in settings.hosted))
+        require(
+            all(
+                v == v.strip() and v.isascii() and v.isprintable()
+                for v in values.values()
+            )
+        )
+    else:
+        require(values == OPAL_BINDING)
     return values
 
 
 def check_environment(digest=None):
+    if TRIAL:
+        # SDK transport exceptions may include the URL carrying protected IDs.
+        logging.disable(logging.CRITICAL)
     opal_binding()
     for name in os.environ:
         if name.startswith(("LIVEKIT_", "OPENAI_", "AZURE_OPENAI_", "LK_OPENAI_")):
@@ -261,6 +289,7 @@ async def run_job(ctx):
     stop = asyncio.Event()
     room = ctx.room
     session = None
+    media_until = None
 
     def halt(*_):
         stop.set()
@@ -281,6 +310,7 @@ async def run_job(ctx):
         return (
             state["phase"] == "media"
             and bound(state)
+            and (media_until is None or state["until_ms"] == media_until)
             and worker.identity == lease.worker_identity
             and worker.sid == state["worker_sid"]
             and caller is not None
@@ -303,7 +333,7 @@ async def run_job(ctx):
 
     ctx.add_shutdown_callback(close)
     try:
-        async with asyncio.timeout(max(0, deadline - time.monotonic())):
+        async with asyncio.timeout(max(0, deadline - time.monotonic())) as budget:
             require(lease.matches(ctx.job) and ctx._info.url == lease.livekit_url)
             while (state := lease.state())["phase"] == "pending":
                 await asyncio.sleep(0.025)
@@ -323,6 +353,14 @@ async def run_job(ctx):
                 if state["phase"] == "media":
                     require(state["worker_sid"] == room.local_participant.sid)
                     if current():
+                        if TRIAL:
+                            media_until = state["until_ms"]
+                            remaining = media_until / 1000 - time.time()
+                            require(0 < remaining <= 10)
+                            deadline = min(deadline, time.monotonic() + remaining)
+                            budget.reschedule(
+                                asyncio.get_running_loop().time() + remaining
+                            )
                         break
                 else:
                     require(state["phase"] == "assigned")
@@ -362,7 +400,7 @@ async def run_job(ctx):
                 require(MODEL == GPT)
                 key = protected(PROVIDER)
                 options = {"observe": Evidence(halt)}
-            require(key == "offline")
+            require(TRIAL or key == "offline")
             session = NativeSession(deadline, current, lambda *_: None)
 
             async def lookup(topic):
@@ -375,7 +413,7 @@ async def run_job(ctx):
                 key,
                 lookup,
                 "en",
-                fixture=8787,
+                fixture=None if TRIAL else 8787,
                 session_host=False,
                 **options,
             )

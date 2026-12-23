@@ -6,6 +6,7 @@ profile=${2:-openai}
 case "$profile" in
     openai) settings=worker_profile.py; manifest=packaging/wheels.sha256 ;;
     opal) settings=packaging/opal_profile.py; manifest=packaging/opal-wheels.sha256 ;;
+    opal-trial) settings=packaging/opal_trial_profile.py; manifest=packaging/opal-wheels.sha256 ;;
     *) exit 2 ;;
 esac
 rev=$(git rev-parse --verify HEAD)
@@ -19,7 +20,7 @@ while read -r hash file; do
     cp "$out/wheelhouse/$file" "$ctx/wheelhouse/"
 done < "$manifest"
 (cd "$ctx/wheelhouse" && sha256sum -c - --quiet) < "$manifest"
-cp --parents worker.py adapters/{__init__,native}.py domains/spreeair/{service,cases}.py "$ctx"
+cp --parents worker.py adapters/{__init__,native,opal}.py domains/spreeair/{service,cases}.py "$ctx"
 cp "$settings" "$ctx/worker_profile.py"
 cp packaging/Containerfile "$ctx/"
 tag="localhost/spreeair/$profile-worker:$rev"

@@ -10,8 +10,20 @@ mkdir -p "$tmp"/{tests,bin}
 cp tests/{__init__,worker_room,native_media}.py "$tmp/tests"
 cp adapters/voice.py "$tmp"
 cp ../.cache/bin/livekit-server "$tmp/bin/"
-chmod -R a+rX "$tmp"
-cid=$(podman run -d --network=none --pull=never --cap-drop=ALL --security-opt no-new-privileges \
+chmod -R a+rX "$tmp/tests" "$tmp/bin" "$tmp/voice.py"
+extra=()
+if [[ ${1:-} == opal-trial ]]; then
+  # The worker uses its immutable HTTPS origin. Only this offline network
+  # namespace maps it to the ephemeral TLS peer. No host trust changes.
+  openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=app.deepslate.eu \
+    -addext subjectAltName=DNS:app.deepslate.eu -keyout "$tmp/peer.key" -out "$tmp/peer.crt" 2>/dev/null
+  chmod 0444 "$tmp/peer.crt"
+  chmod 0400 "$tmp/peer.key"
+  podman unshare chown 10001:10001 "$tmp/peer.key"
+  extra=(--add-host app.deepslate.eu:127.0.0.1 --sysctl net.ipv4.ip_unprivileged_port_start=0
+    -v "$tmp/peer.key:/peer.key:ro" -v "$tmp/peer.crt:/peer.crt:ro" -e SSL_CERT_FILE=/peer.crt)
+fi
+cid=$(podman run -d --network=none --pull=never "${extra[@]}" --cap-drop=ALL --security-opt no-new-privileges \
   --read-only --pids-limit=180 --tmpfs /tmp:rw,mode=1777 --tmpfs /run:rw,mode=1777 \
   -v "$tmp/tests:/app/recovery/tests:ro" -v "$tmp/voice.py:/app/recovery/adapters/voice.py:ro" \
   -v "$tmp/bin:/app/.cache/bin:ro" --entrypoint sleep "$image" 400)

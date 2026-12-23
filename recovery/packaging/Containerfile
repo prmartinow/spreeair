@@ -6,7 +6,7 @@ RUN --mount=type=bind,source=wheelhouse,target=/wheels,ro \
     python -m pip --isolated install --disable-pip-version-check --no-index --find-links=/wheels \
         --only-binary=:all: --require-hashes --no-deps --no-cache-dir --no-compile -r worker.lock \
     && python -m pip check
-COPY --chmod=0644 adapters/__init__.py adapters/native.py ./adapters/
+COPY --chmod=0644 adapters/__init__.py adapters/native.py adapters/opal.py ./adapters/
 COPY --chmod=0644 domains/spreeair/service.py domains/spreeair/cases.py ./domains/spreeair/
 COPY --chmod=0644 worker.py worker_profile.py ./
 USER 10001:10001

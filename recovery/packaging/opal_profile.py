@@ -11,3 +11,5 @@ OPAL_BINDING = {
     "DEEPSLATE_ORGANIZATION_ID": "fixture-org",
     "DEEPSLATE_HOSTED_VOICE_ID": "fixture-voice",
 }
+
+TRIAL = False

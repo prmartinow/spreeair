@@ -174,3 +174,34 @@ worker, withdraws authorization, aborts the held socket and deletes only the
 test room. An abnormal socket close and zero-retry error are expected here.
 The test requires bounded exit, a denied restart and an intact control room.
 This measures local cutoff, without proving shared enforcement after restore.
+
+### Held Opal trial image
+
+Build this separately from the dummy-only image. The trial image has a fixed
+native WSS origin and no runtime switch to the old adapter or a mock URL.
+Use the same locked Opal wheelhouse in a separate output directory per profile.
+Keep the resulting archive private and unarmed.
+
+    trial="$PWD/../.cache/opal-trial"
+    mkdir -p "$trial"
+    ln -s "$PWD/../.cache/opal-worker/wheelhouse" "$trial/wheelhouse"
+    bash packaging/build.sh "$trial" opal-trial
+    rev=$(git rev-parse HEAD)
+    image=$(podman image inspect --format '{{.Id}}' "localhost/spreeair/opal-trial-worker:$rev")
+    bash packaging/check.sh "$image" opal-trial
+
+The check runs with no external network. Inside that namespace only, the
+hostname resolves to a loopback TLS peer with a disposable test certificate.
+It supplies synthetic settings and validates the hosted voice, a public tool,
+two audio tones, cutoff, replay denial and control-room survival.
+
+The dispatch name, worker identity checks, loopback LiveKit URL and launch
+command stay the same. The trial lease requires `mode="opal-trial"` and
+`mock_url=""`. The worker requires exactly the four managed Deepslate fields
+and refuses the dummy-only API key. Grant media only after verifying the
+current room, dispatch, job, participant SIDs and microphone permissions.
+At that transition set `until_ms` once, no later than lease expiry and at most
+10 seconds ahead. Include clock margin. The worker rechecks authority at
+upgrade and bounds startup and media with the same deadline. A separate
+external cutoff and restore-safe one-use authorization are still required.
+This check provides no external access or release authority.

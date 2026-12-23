@@ -7,6 +7,8 @@ import json
 import os
 import secrets
 import signal
+import socket as net
+import ssl
 import sys
 import time
 
@@ -18,7 +20,7 @@ from livekit.protocol.agent_dispatch import JRP_NEVER
 
 from adapters.voice import URL, Studio
 from tests.native_media import opal_socket, pcm, tone
-from worker import ASTRA, GPT, MIC, NAME, PROVIDER, ROOT
+from worker import ASTRA, GPT, MIC, NAME, PROVIDER, ROOT, TRIAL
 
 OPAL_ENV = {
     "DEEPSLATE_API_KEY": "offline",
@@ -145,8 +147,13 @@ async def registration_loss():
 
 
 async def exercise(mode):
-    opal = mode == "opal"
+    trial = mode == "opal-trial"
+    assert trial == TRIAL
+    opal = mode in ("opal", "opal-trial")
     binding = OPAL_ENV if opal else {}
+    if trial:
+        assert net.gethostbyname("app.deepslate.eu") == "127.0.0.1"
+        binding = OPAL_ENV | {"DEEPSLATE_API_KEY": "fixture-only"}
     assert NAME == ("spreeair-speedair-opal" if opal else "spreeair-speedair-openai")
     captured = []
     completed = asyncio.Event()
@@ -161,9 +168,11 @@ async def exercise(mode):
     heard = asyncio.Event()
     sockets = set()
     armed = True
+    times = []
 
     async def socket(request):
         nonlocal armed
+        times.append(time.monotonic())
         seen.append(armed)
         if not armed:
             raise web.HTTPForbidden()
@@ -173,7 +182,11 @@ async def exercise(mode):
         sockets.add(request.transport)
         try:
             if opal:
-                assert request.headers.get("Authorization") == "Bearer offline"
+                assert request.secure == trial
+                assert (
+                    request.headers.get("Authorization")
+                    == "Bearer " + binding["DEEPSLATE_API_KEY"]
+                )
                 opened.set()
                 return await opal_socket(ws, captured, heard, completed)
             start = await ws.receive_json()
@@ -268,6 +281,7 @@ async def exercise(mode):
             failed.set()
             raise
         finally:
+            times.append(time.monotonic())
             sockets.clear()
             closed.set()
         return ws
@@ -281,7 +295,12 @@ async def exercise(mode):
     server.router.add_get(path, socket)
     runner = web.AppRunner(server, access_log=None)
     await runner.setup()
-    await web.TCPSite(runner, "127.0.0.1", 8787).start()
+    if trial:
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain("/peer.crt", "/peer.key")
+        await web.TCPSite(runner, "127.0.0.1", 443, ssl_context=tls).start()
+    else:
+        await web.TCPSite(runner, "127.0.0.1", 8787).start()
     proc = stream = source = sender = None
     http = aiohttp.ClientSession(trust_env=False)
     name = "test-" + secrets.token_hex(5)
@@ -313,9 +332,9 @@ async def exercise(mode):
             caller_sid="PA_expired" if mode == "sid" else caller.local_participant.sid,
             worker_identity="voice",
             version=1,
-            mode="mock",
+            mode="opal-trial" if trial else "mock",
             livekit_url=URL,
-            mock_url="http://127.0.0.1:8787/v1",
+            mock_url="" if trial else "http://127.0.0.1:8787/v1",
             expires_ms=expiry,
         )
         publish(ROOT / "lease.json", json.dumps(lease))
@@ -429,7 +448,9 @@ async def exercise(mode):
                 and not grant.can_update_metadata
             )
         assert not seen
-        advance("media", worker_sid=agent.sid)
+        cutoff = min(expiry, int(time.time() * 1000) + 9000) if trial else expiry
+        media_end = time.monotonic() + cutoff / 1000 - time.time()
+        advance("media", worker_sid=agent.sid, until_ms=cutoff)
         await asyncio.wait_for(opened.wait(), 5)
         assert (await info())["active_jobs"] == 1
         source = rtc.AudioSource(24000, 1)
@@ -445,7 +466,7 @@ async def exercise(mode):
         sender = asyncio.create_task(send())
         await asyncio.wait_for(heard.wait(), 5)
         start = time.monotonic()
-        if mode in ("withdraw", "deadline", "term", "fence", "opal"):
+        if mode in ("withdraw", "deadline", "term", "fence", "opal", "opal-trial"):
             async with asyncio.timeout(4):
                 stream = rtc.AudioStream(
                     await queue.get(), sample_rate=24000, num_channels=1
@@ -486,22 +507,35 @@ async def exercise(mode):
                     os.killpg(proc.pid, signal.SIGCONT)
             if mode == "term":
                 proc.terminate()
-        await asyncio.wait_for(closed.wait(), 24 if mode == "deadline" else 4)
+        await asyncio.wait_for(closed.wait(), 24 if mode == "deadline" or trial else 4)
         elapsed = time.monotonic() - start
         if mode == "deadline":
             assert abs(time.time() - expiry / 1000) < 1
         await asyncio.wait_for(proc.wait(), 8)
         assert proc.returncode == 0
-        if opal:
+        if trial:
+            duration = times[1] - times[0]
+            assert 0 < duration < 10 and abs(times[1] - media_end) < 1
+            print(
+                "TLS mock socket seconds",
+                round(duration, 3),
+                "cutoff offset seconds",
+                round(times[1] - media_end, 3),
+                "exit offset seconds",
+                round(time.monotonic() - media_end, 3),
+            )
+            assert time.time() * 1000 < expiry
+        elif opal:
             print("withdrawal to process exit", round(time.monotonic() - start, 3), "s")
             assert time.time() * 1000 < expiry
         assert (
             seen == [True] and not failed.is_set() and not sockets and not await info()
         )
-        if mode in ("withdraw", "deadline", "opal"):
+        if mode in ("withdraw", "deadline", "opal", "opal-trial"):
             replay = await launch(binding)
             assert await asyncio.wait_for(replay.wait(), 8) != 0
             assert not await info()
+            print("replay denied")
         assert seen == [True]
         if mode not in ("fence", "opal"):
             await lk.agent_dispatch.delete_dispatch(dispatch.id, name)
@@ -536,7 +570,9 @@ async def exercise(mode):
 async def main():
     assert os.getuid() == os.getgid() == 10001
     ROOT.mkdir(exist_ok=True)
-    if NAME == "spreeair-speedair-opal":
+    if TRIAL:
+        assert sys.argv[1:] == ["opal-trial"]
+    elif NAME == "spreeair-speedair-opal":
         assert sys.argv[1:] == ["opal"]
         from unittest.mock import patch
 

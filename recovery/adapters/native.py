@@ -18,7 +18,9 @@ GEMINI = "gemini-live-duplex-1"
 class OneConnection:
     """One HTTP upgrade per attempt. An independent egress cap is still required."""
 
-    def __init__(self, deadline):
+    def __init__(self, deadline, *, current=None, target=None):
+        self.current = current
+        self.target = target
         self.deadline = deadline
         self.attempts = 0
         self.accepted = 0
@@ -43,6 +45,8 @@ class OneConnection:
             self.attempts != 1
             or time.monotonic() >= self.deadline
             or params.method != "GET"
+            or (self.current is not None and not self.current())
+            or (self.target is not None and str(params.url) != self.target)
         ):
             raise PermissionError("attempt closed")
         self.accepted += 1
@@ -84,6 +88,8 @@ def model_for(model, key, http, *, fixture=None, opal=None, observe=None):
         ):
             raise ValueError("explicit vendor, organization and hosted voice required")
         vendor, organization, voice = opal
+        if fixture is None:
+            options["base_url"] = "https://app.deepslate.eu"
         options.pop("conn_options")
         return RealtimeModel(
             **options,
@@ -190,7 +196,14 @@ class NativeSession:
             or lang not in ("en", "de")
         ):
             raise PermissionError()
-        self.boundary = OneConnection(self.deadline)
+        target = None
+        if model == OPAL and fixture is None:
+            vendor, organization, _ = opal
+            target = (
+                f"wss://app.deepslate.eu/api/v1/vendors/{vendor}/"
+                f"organizations/{organization}/realtime/{OPAL}"
+            )
+        self.boundary = OneConnection(self.deadline, current=self.valid, target=target)
         self.watchdog = asyncio.create_task(self._expire())
         try:
             self.model = model_for(
