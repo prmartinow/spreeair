@@ -44,8 +44,20 @@ class Runtime:
 
     def open(self, call, mode, lang):
         c = self.pages.start(call.page, call.generation)
+        self.pages.remember(c, mode, 300)
         self.active[c.page] = Interaction(self, c, mode, lang)
         return self.active[c.page]
+
+    def recover(self, call, lang):
+        if call.page in self.active:
+            raise Denied()
+        new, mode, remaining, paused = self.pages.recover(call)
+        x = Interaction(self, new, mode, lang)
+        x.expires = x.started + remaining
+        x.reverify = bool(new.subject)
+        x.idle.paused = paused
+        self.active[new.page] = x
+        return x
 
 
 class Interaction:
@@ -58,6 +70,7 @@ class Interaction:
         self.idle = Idle()
         self.events = []
         self.record = None
+        self.reverify = False
         self.offer = None
         self.jobs = set()
         self.voice = None
@@ -110,6 +123,7 @@ class Interaction:
 
     async def connect(self):
         self.check()
+        self.app.pages.pause(self.call, False)
         self.idle.paused = False
         self.idle.activity("connect", True)
         try:
@@ -126,7 +140,7 @@ class Interaction:
 
     def remind(self):
         self.offer = None
-        if key := self.goals.reminder(True):
+        if not self.reverify and (key := self.goals.reminder(True)):
             self.spawn(self.say(airline.answer(key, self.lang)))
 
     def spawn(self, job):
@@ -156,7 +170,8 @@ class Interaction:
                 return
             self.serial += 1
             self.event("assistant", text)
-            self.save()
+            if not self.reverify:
+                self.save()
             if self.voice and not self.voice.closed:
                 self.event("playback", "unknown")
                 await self.voice.speak(text, self.lang)
@@ -215,6 +230,19 @@ class Interaction:
             return "restricted"
         if r is None or not airline.allowed(r):
             return "verify"
+        if self.reverify:
+            if (self.call.subject, self.call.case) != (r.subject, r.case):
+                return "restricted"
+            self.reverify = False
+            self.record = r
+            self.scope = r.case
+            case = self.app.cases.read(r.case)
+            self.rev = case["revision"]
+            self.history = case["history"]
+            for goal in self.goals.read().get("goals", {}).values():
+                if goal["status"] in ("open", "ready"):
+                    self.search(goal["target"])
+            return self.goals.reminder(True) or "verified"
         try:
             self.call = self.app.pages.claim(self.call, r.subject, r.case)
         except Denied:
@@ -250,6 +278,9 @@ class Interaction:
             self.interrupt()
         self.more = any(w in text.casefold() for w in ("detail", "explain", "erklär"))
         intents = airline.intent(text)
+        if self.reverify and intents != ["identify"]:
+            self.spawn(self.say(airline.answer("verify", self.lang)))
+            return
         for intent in intents:
             if self.goals.read().get("question") and text.casefold().strip() in {
                 "ber",
@@ -324,6 +355,7 @@ class Interaction:
         self.spawn(self.say(airline.result(row, self.lang)))
 
     async def close(self):
+        self.app.pages.pause(self.call, True)
         self.offer = None
         if self.voice:
             await self.voice.close()

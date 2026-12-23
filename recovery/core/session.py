@@ -35,6 +35,46 @@ class Sessions:
             page text primary key, generation integer, thread text, subject text unique,
             scope text, expires real, deadline real)""")
 
+        self.conn.execute("""create table if not exists links(thread text primary key,
+          mode text, deadline real, paused integer)""")
+
+    def remember(self, call, mode, seconds):
+        self.check(call)
+        with self.conn:
+            self.conn.execute(
+                "insert into links values(?,?,?,0)",
+                (call.thread, mode, self.now() + seconds),
+            )
+
+    def pause(self, call, paused):
+        self.check(call)
+        with self.conn:
+            self.conn.execute(
+                "update links set paused=? where thread=?", (int(paused), call.thread)
+            )
+
+    def recover(self, call):
+        self.check(call)
+        row = self.conn.execute(
+            "select mode,deadline,paused from links where thread=? and deadline>?",
+            (call.thread, self.now()),
+        ).fetchone()
+        if not row:
+            raise Denied()
+        with self.conn:
+            n = self.conn.execute(
+                "update pages set generation=generation+1 where page=? and thread=? and generation=? and expires>?",
+                (call.page, call.thread, call.generation, self.now()),
+            ).rowcount
+            if n != 1:
+                raise Denied()
+        return (
+            self.get(call.page, call.generation + 1),
+            row[0],
+            row[1] - self.now(),
+            bool(row[2]),
+        )
+
     def admit(self):
         token = secrets.token_urlsafe(32)
         with self.conn:
@@ -111,6 +151,7 @@ class Sessions:
     def end(self, call, logout=False):
         self.get(call.page, call.generation)
         with self.conn:
+            self.conn.execute("delete from links where thread=?", (call.thread,))
             self.conn.execute(
                 (
                     "delete from pages"

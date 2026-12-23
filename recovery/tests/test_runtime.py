@@ -73,3 +73,38 @@ def test_followup(tmp_path):
         asyncio.run(case())
     finally:
         journal.DBOS.destroy()
+
+
+def test_restart_requires_verification(tmp_path):
+    async def run():
+        first = Runtime(tmp_path, None)
+        x = enter(first)
+        await turn(x, "Alex Winter 1991 Bremen")
+        await turn(x, "my flight")
+        await turn(x, "rebook")
+        assert x.offer
+        saved = x.call
+        await x.finish()
+        second = Runtime(tmp_path, None)
+        x = second.recover(saved, "en")
+        assert x.reverify and not x.offer and not x.events
+        with pytest.raises(Denied):
+            second.pages.check(saved)
+        await turn(x, "yes")
+        assert "home city" in lines(x)[-1]
+        await turn(x, "Alex Winter 1991 Kiel")
+        assert not x.record and x.reverify
+        await turn(x, "Alex Winter 1991 Bremen")
+        assert "departure airport" in lines(x)[-1]
+        x.remind()
+        assert len(lines(x)) == 3
+        await turn(x, "BER")
+        assert not x.goals.read()["question"]
+        await x.finish()
+
+    # Initialize the synthetic action tables without any external service.
+    with journal.connect(tmp_path / "actions") as db:
+        db.execute(
+            "create table actions(id text,scope text,terms text,state text,receipt text)"
+        )
+    asyncio.run(run())

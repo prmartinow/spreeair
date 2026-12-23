@@ -81,6 +81,7 @@ def build(root, password):
             "interrupt": set(),
             "end": set(),
             "logout": set(),
+            "restore": {"lang"},
             "resume": set(),
             "rejoin": set(),
             "language": {"lang"},
@@ -114,6 +115,22 @@ def build(root, password):
                     await x.finish()
                     raise
                 return web.json_response({"generation": gen + 1, **ticket})
+            if call.thread and not x and op == "events":
+                return web.json_response({"restore": True})
+            if op == "restore":
+                x = runtime.recover(call, data["lang"])
+                paused = x.idle.paused
+                ticket = {} if paused else await x.connect()
+                if not paused:
+                    x.remind()
+                return web.json_response(
+                    {
+                        "generation": x.call.generation,
+                        "paused": paused,
+                        "verify": x.reverify,
+                        **ticket,
+                    }
+                )
             if not x or x.call != call:
                 raise Denied()
             x.check()
@@ -123,7 +140,7 @@ def build(root, password):
                     {
                         "events": x.events,
                         "paused": x.idle.paused,
-                        "goals": x.goals.read().get("goals", {}),
+                        "goals": {} if x.reverify else x.goals.read().get("goals", {}),
                         "input": x.voice.frames if x.voice else None,
                         "models": [
                             "LiveKit · offline" if x.voice else "Chat · offline",
@@ -168,6 +185,9 @@ def build(root, password):
                             runtime.pages.end(x.call, logout=True)
                         await x.finish()
                 with runtime.pages.conn:
+                    runtime.pages.conn.execute(
+                        "delete from links where deadline<=?", (time.time(),)
+                    )
                     runtime.pages.conn.execute(
                         "delete from pages where expires<=?", (time.time(),)
                     )

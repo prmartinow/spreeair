@@ -115,7 +115,7 @@ async function media(x,d){
   room.on(lk.RoomEvent.Disconnected,()=>{
     if(current!==x||x.room!==room||x.paused||x.retry||x.ending)return;
     x.retry=true;
-    request("events").then(d=>{update(x,d);if(!d.paused&&!x.ending)return request("rejoin").then(data=>media(x,data))}).catch(failure);
+    request("events").then(d=>{if(d.restore)return;update(x,d);if(!d.paused&&!x.ending)return request("rejoin").then(data=>media(x,data))}).catch(failure);
   });
 }
 function disconnect(x){
@@ -152,7 +152,13 @@ function update(x,d){
 }
 async function watch(x){
   if(x!==current||x.ending)return;
-  try{const data=await request("events");if(!x.resuming)update(x,data)}catch(e){failure(e)}
+  try{const data=await request("events");if(data.restore&&current===x&&!x.ending){
+    const d=await request("restore",{lang:$("language").value});
+    generation=d.generation;x.last=0;x.paused=d.paused;x.retry=false;
+    await disconnect(x);if(d.ticket)await media(x,d);
+    renderCall();
+    if(d.verify)$("mode").textContent=tr("Verify your details again to continue.","Bitte bestätige deine Angaben erneut.");
+  }else if(!x.resuming&&!data.restore)update(x,data)}catch(e){failure(e)}
   if(x===current&&!x.ending)x.timer=setTimeout(()=>watch(x),300);
 }
 $("consent").onchange=()=>{$("start").disabled=$("chat").disabled=!$("consent").checked};
