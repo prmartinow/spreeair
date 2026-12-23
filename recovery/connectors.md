@@ -18,13 +18,15 @@ Source snapshots reviewed against the installed artifacts and published metadata
 
 For each future transport, compare abrupt disconnect, deliberate idle closure and process loss separately. Test mid-price interruption, late packets, outstanding tool calls, history gaps and duplicate actions. Until verified, keep playback unknown, reconstruct only authorized case facts, require new consent and reconcile submitted work independently. Reject silent substitution of model, effort or connector.
 
-## Native transport and the existing Opal service
+## Native transport
 
 [The isolated RTC harness](tests/native_media.py) uses a local LiveKit server and loopback provider doubles. Each connector delivered a detectable 400 Hz input and 800 Hz reply on one ordinary socket. The public tool schema reached all four doubles. Only Opal exercised the full tool response through the browser. The Phonic fixture replaces the SDK endpoint inside the test process. Its separate automatic reconnect is outside the HTTP middleware, so external Phonic selection remains off.
 
-The original direct worker accepts the same four settings via [OpalSettings](adapters/opal.py). No airline credential is required for public lookups. The simpler deployment option uses the existing managed Opal service. Its trusted server keeps all four settings, selects the model and supplies the hosted voice. No key, certificate or model selector passes from the browser.
+The intended route is browser ↔ LiveKit room ↔ LiveKit Agents worker ↔ speech provider. The worker opens the provider socket through the native connector. The room server transports media and does not hold speech credentials. Opal is first. Keep other connectors independently qualified. There is no model gateway in the voice path or automatic fallback.
 
-[The isolated probe](tests/test_opal_probe.py) exercises the server contract with binary protobuf, one fixed text input, no tools, and nonzero signed 16-bit mono samples at 24 kHz. A separate trusted launcher would own the private TLS context, lifetime and persistent attempt directory. The probe is not connected to the web application. There is no live launcher or deployment in this rehearsal.
+The trusted worker can reuse the four original direct demo settings via [OpalSettings](adapters/opal.py). Bind only the existing API key, vendor, organization and hosted voice through the deployment's secret manager. Keep them out of the browser and the room server. No airline key is required for public lookups. A server-side route for a separate text specialist is optional. The rehearsal uses a local deterministic specialist.
+
+[The isolated failure fixture](tests/test_opal_probe.py) exercises binary protobuf, one fixed text input, no tools, and nonzero signed 16-bit mono samples at 24 kHz. It accepts a loopback port only and is never imported by the application.
 
 With aiohttp 3.14.5 the mock server saw two upgrade requests when it dropped the transport before responding. Request-start tracing alone missed the second attempt. [Client middleware](adapters/native.py) now checks each send. Verify against the server's request count on upgrade loss, explicit closure, redirect, timeout, cancellation and unexpected messages. A persisted marker prevents another invocation with the same directory. This is not a distributed spending limit or protection against restoring an old filesystem. Preserve uncertain outcomes, and never retry one by creating a fresh directory.
 

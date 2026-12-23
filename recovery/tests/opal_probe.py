@@ -1,8 +1,7 @@
-"""One fixed synthetic exchange for the trusted host. No application or CLI entry point."""
+"""Loopback-only replay and handshake fixture, independent of the pilot."""
 
 import asyncio
 import os
-import ssl
 import time
 
 import aiohttp
@@ -10,7 +9,7 @@ from deepslate.core.proto import realtime_pb2 as pb
 
 from adapters.native import OneConnection
 
-PATH = "/bifrost/deepslate/v1/realtime"
+PATH = "/api/v1/vendors/test/organizations/test/realtime/opal-v3.0-preview"
 PROMPT = "For a synthetic microphone check, please say hello once."
 LINE = {"sample_rate": 24000, "channel_count": 1, "sample_format": "SIGNED_16_BIT"}
 
@@ -81,34 +80,20 @@ def consume(root):
         os.close(fd)
 
 
-async def probe(root, deadline, tls, *, fixture=None):
-    """The host owns the TLS context and lifetime. Neither is sent to a worker."""
-    if not 0 < deadline - time.monotonic() <= 10:
+async def probe(root, deadline, *, fixture):
+    if (
+        not 0 < deadline - time.monotonic() <= 10
+        or type(fixture) != int
+        or not 1 <= fixture <= 65535
+    ):
         raise PermissionError()
-    if fixture is None:
-        if (
-            not isinstance(tls, ssl.SSLContext)
-            or tls.verify_mode != ssl.CERT_REQUIRED
-            or not tls.check_hostname
-        ):
-            raise PermissionError()
-        url = "wss://127.0.0.1:18492" + PATH
-    else:
-        if (
-            tls is not None
-            or type(fixture) != int
-            or not 1 <= fixture <= 65535
-            or fixture == 18492
-        ):
-            raise PermissionError()
-        url = f"ws://127.0.0.1:{fixture}" + PATH
+    url = f"ws://127.0.0.1:{fixture}" + PATH
     consume(root)
     edge = OneConnection(deadline)
     try:
         async with asyncio.timeout(max(0, deadline - time.monotonic())):
             async with edge.client.ws_connect(
                 url,
-                ssl=tls if tls is not None else True,
                 max_msg_size=262144,
                 timeout=aiohttp.ClientWSTimeout(ws_close=0.25),
             ) as socket:

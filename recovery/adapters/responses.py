@@ -25,7 +25,7 @@ async def investigate(req: Request, transport, current):
     async def once(request):
         if (
             request.method != "POST"
-            or request.url.path != "/bifrost/openai/spreeair/v1/responses"
+            or request.url.path != "/v1/responses"
             or not current()
         ):
             raise PermissionError()
@@ -39,7 +39,7 @@ async def investigate(req: Request, transport, current):
     ) as client:
         sdk = AsyncOpenAI(
             api_key="offline",
-            base_url="https://gateway.invalid/bifrost/openai/spreeair/v1",
+            base_url="https://reasoning.invalid/v1",
             http_client=client,
             max_retries=0,
         )

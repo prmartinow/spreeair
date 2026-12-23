@@ -6,7 +6,7 @@ import pytest
 from aiohttp import web
 from deepslate.core.proto import realtime_pb2 as pb
 
-from adapters.opal_probe import PATH, PROMPT, probe
+from tests.opal_probe import PATH, PROMPT, probe
 
 
 @pytest.mark.parametrize(
@@ -74,7 +74,7 @@ def test_one_trial_consumed_before_dial(tmp_path, fault):
         port = runner.addresses[0][1]
 
         def call(seconds=2):
-            return probe(tmp_path, time.monotonic() + seconds, None, fixture=port)
+            return probe(tmp_path, time.monotonic() + seconds, fixture=port)
 
         try:
             if fault == "none":
