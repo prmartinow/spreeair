@@ -48,7 +48,7 @@ class OneConnection:
         self.accepted += 1
 
 
-def model_for(model, key, http, *, fixture=None, opal=None):
+def model_for(model, key, http, *, fixture=None, opal=None, observe=None):
     if not key:
         raise ValueError("missing worker credential")
     options = {
@@ -96,10 +96,23 @@ def model_for(model, key, http, *, fixture=None, opal=None):
     if model == GPT:
         from livekit.plugins.openai.realtime.gpt_live_model import GPTLiveModel
 
-        return GPTLiveModel(
+        if fixture is None:
+            options["base_url"] = "https://api.openai.com/v1"
+
+        class ObservedModel(GPTLiveModel):
+            def session(self):
+                live = super().session()
+                live.on("openai_server_event_received", observe)
+                return live
+
+        factory = ObservedModel if observe else GPTLiveModel
+        return factory(
             **options,
             model=GPT,
             voice="marin",
+            max_session_duration=None,
+            delegation_recovery=False,
+            resend_unheard_results=False,
             delegation="responses",
             responses_options={
                 "model": ASTRA,
@@ -157,7 +170,17 @@ class NativeSession:
         return not self.closed and time.monotonic() < self.deadline and self.current()
 
     async def start(
-        self, room, participant, model, key, lookup, lang, *, fixture=None, opal=None
+        self,
+        room,
+        participant,
+        model,
+        key,
+        lookup,
+        lang,
+        *,
+        fixture=None,
+        opal=None,
+        observe=None,
     ):
         if (
             self.boundary
@@ -170,7 +193,12 @@ class NativeSession:
         self.watchdog = asyncio.create_task(self._expire())
         try:
             self.model = model_for(
-                model, key, self.boundary.client, fixture=fixture, opal=opal
+                model,
+                key,
+                self.boundary.client,
+                fixture=fixture,
+                opal=opal,
+                observe=observe,
             )
             self.session = AgentSession(llm=self.model)
             self.session.on("conversation_item_added", self._item)
@@ -179,6 +207,7 @@ class NativeSession:
                 agent=ReadOnlyAgent(self.valid, lookup, lang),
                 room=room,
                 record=False,
+                session_host=observe is None,
                 room_options=RoomOptions(
                     participant_identity=participant,
                     close_on_disconnect=False,
