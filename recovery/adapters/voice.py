@@ -153,6 +153,7 @@ class Voice:
         self.closed = True
         if hasattr(self, "listener"):
             self.listener.cancel()
+            await asyncio.gather(self.listener, return_exceptions=True)
         if self.session:
             await self.session.aclose()
         await self.room.disconnect()

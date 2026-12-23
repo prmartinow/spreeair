@@ -6,6 +6,7 @@ import contextlib
 import hmac
 import os
 import time
+import weakref
 from pathlib import Path
 
 from aiohttp import web
@@ -50,7 +51,10 @@ def build(root, password, *, native_factory=None):
         raise ValueError("Provide a private offline entry code (8+ characters)")
     runtime = Runtime(root, Studio(), native_factory=native_factory)
     attempts = collections.deque()
-    lock = asyncio.Lock()
+    locks = weakref.WeakValueDictionary()
+
+    def lock_for(page):
+        return locks.setdefault(page, asyncio.Lock())
 
     async def api(req):
         if req.content_type != "application/json":
@@ -89,7 +93,7 @@ def build(root, password, *, native_factory=None):
         }
         if schema.get(op) != set(data) or data.get("lang", "en") not in ("en", "de"):
             raise Denied()
-        async with lock:
+        async with lock_for(page):
             call = runtime.pages.get(page, gen)
             if op == "directory":
                 return web.json_response(runtime.directory())
@@ -181,26 +185,35 @@ def build(root, password, *, native_factory=None):
                 return web.json_response(ticket)
             return web.json_response({})
 
+    async def check_idle(page, x):
+        guard = lock_for(page)
+        if guard.locked():
+            return
+        async with guard:
+            if runtime.active.get(page) is not x:
+                return
+            try:
+                x.check()
+                await x.idle.tick(x)
+            except Denied:
+                runtime.active.pop(page, None)
+                with contextlib.suppress(Denied):
+                    runtime.pages.end(x.call, logout=True)
+                await x.finish()
+
     async def sweep():
         while True:
             await asyncio.sleep(0.2)
-            async with lock:
-                for p, x in list(runtime.active.items()):
-                    try:
-                        x.check()
-                        await x.idle.tick(x)
-                    except Denied:
-                        runtime.active.pop(p, None)
-                        with contextlib.suppress(Denied):
-                            runtime.pages.end(x.call, logout=True)
-                        await x.finish()
-                with runtime.pages.conn:
-                    runtime.pages.conn.execute(
-                        "delete from links where deadline<=?", (time.time(),)
-                    )
-                    runtime.pages.conn.execute(
-                        "delete from pages where expires<=?", (time.time(),)
-                    )
+            await asyncio.gather(
+                *(check_idle(p, x) for p, x in list(runtime.active.items()))
+            )
+            with runtime.pages.conn:
+                runtime.pages.conn.execute(
+                    "delete from links where deadline<=?", (time.time(),)
+                )
+                runtime.pages.conn.execute(
+                    "delete from pages where expires<=?", (time.time(),)
+                )
 
     async def resources(app):
         await runtime.studio.start()

@@ -69,6 +69,7 @@ const address='http://127.0.0.1:8797';
  for(let i=0;i<2;i++){await panel("directory");await panel("developer");await panel("hotline")}
  assert(await audio.evaluate(a=>a.isConnected));
  await p.waitForFunction(()=>/frames [1-9]/.test(document.querySelector("#metrics").textContent));
+ assert.match(await p.textContent("#metrics"),/[1-9]\d*(?:\.\d)? s local/);
  await p.click("#mute");await p.waitForSelector('#mute[aria-pressed=true]');
  console.log("LiveKit input, output and tabs ok");
  await wait("16:40");
