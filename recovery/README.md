@@ -64,3 +64,64 @@ The first command drives a synthetic Chromium microphone through the native Opal
 - Keep provider paths off. The study does not verify receiving audio at a person's ear, speaker identity, interruption latency, naturalness, production replay protection, provider billing, a shared room or the actual competition credential. See [connector checks](connectors.md).
 - Before tester access decide retention and deletion for summaries, private checkpoints and receipts separately. Review notice, consent, data recipients, transfers, lawful basis, processor terms and recording settings. No audio recording, external telemetry or semantic memory is enabled. The memory double tests scope denial and deletion only. No real bank or extraction service is configured.
 - To roll back, close the rehearsal, stop admission and preserve unresolved operations with the original journal and matching authority. Restore source and lock together. Never infer a new right to submit from a reset, voice reconnect or missing response.
+
+## Named GPT-Live worker
+
+This separate Linux amd64 image accepts **offline fixtures only**. Its entrypoint
+is `python -m worker start` from `/app/recovery` as UID and GID 10001.
+It registers `spreeair-speedair-openai` in token mode and handles one explicit
+room job. It has no provider-enabled switch, administrative client, browser
+server, remote session host or second reasoning route. The container runs with
+a read-only root and writable temporary storage. Keep service-account token
+automount off. The fixture runs without a default route.
+
+### Reproduce
+
+From a clean checkout in `recovery/`, use Python 3.12 and rootless Podman.
+Prefetch the base pinned in [Containerfile](packaging/Containerfile) and the
+exact wheels on a compatible Linux amd64 system. The selector checks every
+entry in [the worker wheel manifest](packaging/wheels.sha256) against
+[the complete application lock](requirements.lock). No resolver runs in the build.
+
+    out="$PWD/../.cache/openai-worker"
+    mkdir -p "$out/wheelhouse"
+    python -m pip --isolated download --only-binary=:all: --no-deps --require-hashes \
+        --dest "$out/wheelhouse" -r <(python packaging/select_wheels.py)
+    bash packaging/build.sh "$out"
+    image=$(podman image inspect --format '{{.Id}}' "localhost/spreeair/openai-worker:$(git rev-parse HEAD)")
+    bash packaging/check.sh "$image"
+
+The build writes an OCI archive named after the Git revision. Use the manifest
+digest printed from its index for delivery. A local image ID identifies the
+configuration, not the manifest. The test additionally needs the pinned
+LiveKit Server binary above and permission to add a dummy interface inside
+the disposable rootless network namespace. The harness mounts only tests,
+the Studio helper and the server binary for this check. They are absent from
+the image. It executes the exact entrypoint as a child so it can observe exit,
+revocation, expiration and signals. Each case creates fresh synthetic inputs.
+
+### Contract and limits
+
+The controller supplies a read-only `/run/spreeair-livekit/` containing
+`worker.token`, `lease.json` and an atomically replaced `current.json`.
+[The fixture](tests/worker_room.py) defines the exact records. Version 1 accepts
+a fixed loopback SFU, loopback model peer and a maximum 90-second synthetic
+lease. Bind generation, attempt, room, room SID, caller identity and SID,
+worker identity and UTC expiration before registration. The controller owns
+one-use reservation and writes armed, pending, assigned and media states.
+Only the assigned worker, dispatch and job may connect. Begin unsubscribed,
+check the worker SID and microphone permissions after the controller's
+independent readback, then subscribe only to the caller's microphone.
+Disconnect ends the job. A fresh-ticket rejoin is unsupported.
+The token and `/run/credentials/openai/OPENAI_API_KEY` files must have mode
+0400 and owner 10001. The latter is read only after authorization and must
+contain the dummy value `offline`. Never supply real credentials.
+
+The mock explicitly simulates correlated effective settings and Responses
+completion. The extra `fixture_effective` field is test evidence only. A
+session start alone proves no such validation. No real entitlement, usage,
+provider validation or inference is measured. A serving release requires an
+independent controller, effective provider evidence, an external cutoff,
+and a replay barrier outside the restored worker. Temporary process markers
+only cover a retained temporary directory. The simulated fence exercises
+closure while the worker is suspended, without changing shared infrastructure.
