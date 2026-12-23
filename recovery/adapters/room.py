@@ -3,7 +3,7 @@
 import asyncio
 import time
 
-from adapters.native import OPAL, NativeSession
+from adapters.native import NativeSession
 from adapters.reason import Request, durable
 from adapters.voice import URL, Voice
 from core.session import Denied
@@ -11,14 +11,15 @@ from domains.spreeair import service
 
 
 class OpalRoom(Voice):
-    """Only for the local protobuf fixture. No worker credential belongs here."""
+    """The offline application injects only synthetic settings and a loopback port."""
 
-    def __init__(self, interaction, port):
+    def __init__(self, interaction, settings, *, fixture=None):
         super().__init__(
             interaction.app.studio, interaction.call.thread, scripted=False
         )
         self.x = interaction
-        self.port = port
+        self.settings = settings
+        self.fixture = fixture
         self.native = NativeSession(interaction.expires, self.current, self.receive)
         self.pending = set()
 
@@ -90,15 +91,13 @@ class OpalRoom(Voice):
         await self.room.connect(URL, self.studio.token(self.name, "assistant"))
         self.room.on("track_subscribed", self.track)
         self.room.on("participant_connected", self.link)
-        await self.native.start(
+        await self.settings.start(
+            self.native,
             self.room,
             self.identity,
-            OPAL,
-            "offline",
             self.lookup,
             self.x.lang,
-            fixture=self.port,
-            opal=("test", "test", "demo"),
+            fixture=self.fixture,
         )
         self.session = self.native.session
 

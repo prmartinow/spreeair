@@ -42,3 +42,23 @@ def test_closed_or_foreign_session_cannot_open():
         assert not x.boundary
 
     asyncio.run(run())
+
+
+def test_previous_demo_binding_without_airline_or_new_key():
+    from adapters.opal import OpalSettings
+
+    values = {
+        "DEEPSLATE_API_KEY": "example-only",
+        "DEEPSLATE_VENDOR_ID": "vendor",
+        "DEEPSLATE_ORGANIZATION_ID": "org",
+        "DEEPSLATE_HOSTED_VOICE_ID": "voice",
+    }
+    cfg = OpalSettings.from_binding(values)
+    assert "example-only" not in repr(cfg)
+    assert cfg.hosted == ("vendor", "org", "voice")
+    assert model_for(OPAL, cfg.key, None, opal=cfg.hosted).model == OPAL
+    for missing in values:
+        with pytest.raises(ValueError):
+            OpalSettings.from_binding({**values, missing: ""})
+    with pytest.raises(ValueError):
+        OpalSettings.from_binding({**values, "DEEPSLATE_MODEL": "default"})

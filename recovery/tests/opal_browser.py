@@ -10,6 +10,7 @@ from deepslate.core.proto import realtime_pb2 as pb
 from livekit import rtc
 
 from adapters import journal
+from adapters.opal import OpalSettings
 from adapters.room import OpalRoom
 from adapters.voice import audio
 from app.server import build
@@ -98,10 +99,18 @@ async def app():
     await runner.setup()
     await web.TCPSite(runner, "127.0.0.1", 0).start()
     port = runner.addresses[0][1]
+    settings = OpalSettings.from_binding(
+        {
+            "DEEPSLATE_API_KEY": "offline",
+            "DEEPSLATE_VENDOR_ID": "test",
+            "DEEPSLATE_ORGANIZATION_ID": "test",
+            "DEEPSLATE_HOSTED_VOICE_ID": "demo",
+        }
+    )
     result = build(
         root,
         os.environ.pop("REHEARSAL_PASSWORD"),
-        native_factory=lambda x: OpalRoom(x, port),
+        native_factory=lambda x: OpalRoom(x, settings, fixture=port),
     )
     journal.setup(root)
 
