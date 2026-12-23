@@ -205,3 +205,39 @@ At that transition set `until_ms` once, no later than lease expiry and at most
 upgrade and bounds startup and media with the same deadline. A separate
 external cutoff and restore-safe one-use authorization are still required.
 This check provides no external access or release authority.
+
+### Private synthetic participant
+
+This is a caller for the isolated mock exercise. It contains no worker,
+provider integration or enrollment material. Build from the same cached
+Python base and Opal wheelhouse on SpeedAir as the project user.
+
+    out="$PWD/../.cache/private-caller-$(git rev-parse --short HEAD)"
+    bash packaging/caller.sh "$out" "$PWD/../.cache/opal-worker/wheelhouse"
+    bash tests/check-private-caller.sh "$out"
+    ../.venv/bin/python -m pytest -q tests/test_private_caller.py
+
+The test uses rootless user, mount, PID and network namespaces with a
+temporary runtime directory, a dummy interface, generated TLS peers and
+an isolated LiveKit server. It validates one start, slot-a join, one remote
+upgrade, microphone permissions, outbound 400 Hz, inbound 800 Hz, selected
+TCP and a refused second launch. The local relay keeps the ticket out of
+the RTC SDK and denies further upstream connections. No SDK validation
+fallback or rejoin leaves the relay. The fixture has a tone peer in place of
+the named worker. It cannot prove the external network or recovery boundary.
+
+For the private rehearsal the trusted launcher must verify a separate
+root-owned read-only copy of this package, pin the dedicated network
+namespace and runtime identity, and supply the reviewed address, edge DNS
+name, worker identity, absolute deadline and namespace inode through the
+root-owned profile. Use disposable runtime storage, with only the attempt
+subdirectory writable for the one-use marker. Use the existing managed
+service credential mechanism for the admission trust chain, client identity
+and edge CA. Never pass key material via arguments or environment values.
+
+The launcher invokes the packaged `bin/python3.12 -IB` with the absolute
+path to `private_caller.py` exactly once. It must enforce its own deadline
+even on process loss. The caller waits for the edge to close established
+signaling so the independent reaper can be tested. The controller owns
+termination, deletion and recovery verification even if the caller fails.
+A local marker cannot protect against restore or authorize another attempt.
