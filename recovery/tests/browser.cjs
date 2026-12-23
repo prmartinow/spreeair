@@ -1,0 +1,71 @@
+const {chromium}=require('playwright');
+const assert=require("node:assert/strict");
+const address='http://127.0.0.1:8797';
+(async()=>{
+ const browser=await chromium.launch({args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--autoplay-policy=no-user-gesture-required']});
+ try{
+ const p=await browser.newPage({permissions:["microphone"]});
+ const errors=[];
+ p.on("pageerror",e=>{errors.push(e.message); console.error(e.message)});
+ p.on("console",m=>{if(m.type()==="error") errors.push(m.text().split("?")[0].slice(0,120))});
+ p.setDefaultTimeout(9000);
+ await p.goto(address);
+ await p.fill("#code",process.env.REHEARSAL_PASSWORD);await p.click("#login button");
+ const panel=id=>p.click('[data-panel="'+id+'"]');
+ const send=async text=>{await p.fill("#chatInput",text);await p.click("#sendChat")};
+ const wait=t=>p.locator("#transcript").getByText(t,{exact:false}).first().waitFor();
+ await p.waitForSelector("#workspace");
+ for(const width of [320,360,1280]){
+  await p.setViewportSize({width,height:900});
+  for(const lang of ["en","de"]){
+   await p.selectOption("#language",lang);
+   for(const id of ["directory","developer","hotline"]){
+    await panel(id);
+    assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),width+" "+lang+" "+id);
+   }
+   await p.evaluate(async()=>{await document.fonts.ready;await Promise.all(document.getAnimations().map(a=>a.finished))});
+   await p.screenshot({path:"../.cache/"+lang+width+".png",fullPage:true});
+  }
+ }
+ console.log("Layouts ok");
+ await p.selectOption("#language","en");
+ await panel("directory");await p.fill("#search","Winter");await p.locator("td button").first().click();
+ await panel("hotline");await p.check("#consent");await p.click("#chat");
+ await send("Alex Winter 1991");await wait("home city");
+ await send("Alex Winter 1991 Kiel");await wait("verified");
+ await send("Berlin");await send("Actually Hamburg, and can I bring two bags?");
+ await wait("23 kg");await wait("16:40");
+ await p.fill("#chatInput","draft");await panel("directory");assert.equal(await p.inputValue("#search"),"Winter");
+ await p.waitForSelector("td[colspan]");
+ await panel("developer");await p.waitForSelector("#events details");
+ await panel("hotline");assert.equal(await p.inputValue("#chatInput"),"draft");
+ await send("callback");await wait("No real call");
+ await send("yes");await wait("callback confirmed");
+ await p.click("#hangup");await p.waitForSelector("#setup");
+ console.log("Chat ok");
+ await p.check("#consent");await p.click("#start");
+ await p.waitForSelector("#active");
+ await p.waitForFunction(()=>!!document.querySelector("audio")?.srcObject);
+ await send("Berlin");await send("Actually Hamburg and baggage");
+ await wait("23 kg");
+ await p.waitForFunction(()=>document.querySelector("audio")?.currentTime>0.1);
+ const audio=await p.$("audio");
+ for(let i=0;i<2;i++){await panel("directory");await panel("developer");await panel("hotline")}
+ assert(await audio.evaluate(a=>a.isConnected));
+ await p.waitForFunction(()=>/frames [1-9]/.test(document.querySelector("#metrics").textContent));
+ await p.click("#mute");await p.waitForSelector('#mute[aria-pressed=true]');
+ console.log("LiveKit input, output and tabs ok");
+ await wait("16:40");
+ await p.waitForFunction(()=>document.querySelector("#events").textContent.includes("Superseded"));
+ assert(!/15:10/.test(await p.textContent("#transcript")));
+ await p.click("#interrupt");
+ await p.waitForSelector("#resume",{timeout:18000});
+ assert(!await p.$("audio"));
+ await p.click("#resume");await p.waitForSelector("#chatInput:enabled");
+ await send("flight");await wait("departure airport");
+ console.log("Correction, idle and resume ok");
+ await p.click("#logout");await p.waitForSelector("#gate");
+ assert(!(await p.textContent("#events")));assert(!(await p.textContent("#rows")));
+ assert.deepEqual(errors,[]);
+ }finally{await browser.close()}
+})().catch(err=>{console.error(err.message);process.exitCode=1});

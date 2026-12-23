@@ -1,0 +1,338 @@
+"""One scheduling authority per call. Slow work is never awaited by input handlers."""
+
+import asyncio
+import secrets
+import time
+
+from adapters import journal
+from adapters.graph import Graph, Summaries
+from adapters.reason import Request, compare
+from adapters.voice import Voice
+from core.goals import Coordinator
+from core.session import Denied, Idle, Sessions
+from domains.spreeair import service as airline
+
+
+class Runtime:
+    def __init__(self, root, studio):
+        self.root = root
+        self.studio = studio
+        self.pages = Sessions(root / "pages")
+        self.graph = Graph(root / "goals")
+        self.cases = Summaries(root / "cases")
+        self.active = {}
+
+    def directory(self):
+        rows = []
+        for r in airline.PEOPLE:
+            case = self.cases.read(r.case)
+            receipt = journal.readback(self.root, r.case, persist=False)
+            callback = journal.readback(self.root, r.case + "-callback", persist=False)
+            rows.append(
+                {
+                    "name": r.name,
+                    "year": r.year,
+                    "city": r.city,
+                    "flight": r.original,
+                    "destination": r.destination,
+                    "status": receipt["state"] if receipt else "stranded",
+                    "history": case["history"],
+                    "callback": callback and callback["state"],
+                }
+            )
+        return rows
+
+    def open(self, call, mode, lang):
+        c = self.pages.start(call.page, call.generation)
+        self.active[c.page] = Interaction(self, c, mode, lang)
+        return self.active[c.page]
+
+
+class Interaction:
+    def __init__(self, app, call, mode, lang):
+        self.app = app
+        self.call = call
+        self.mode = mode
+        self.lang = lang
+        self.goals = Coordinator(app.graph, call.thread)
+        self.idle = Idle()
+        self.events = []
+        self.record = None
+        self.offer = None
+        self.jobs = set()
+        self.voice = None
+        self.speaker = asyncio.Lock()
+        self.serial = 0
+        self.started = time.monotonic()
+        self.expires = self.started + 300
+        self.rev = 0
+        self.closed = False
+        self.more = False
+        self.history = []
+        self.scope = None
+        self.sequence = 0
+
+    def check(self):
+        if self.closed or time.monotonic() >= self.expires:
+            raise Denied()
+        self.app.pages.check(self.call)
+
+    def event(self, kind, value):
+        self.check()
+        self.sequence += 1
+        self.events.append(
+            {
+                "id": self.sequence,
+                "kind": kind,
+                "value": value,
+                "ms": round(1000 * (time.monotonic() - self.started)),
+            }
+        )
+        self.events = self.events[-150:]
+
+    def save(self, change=None, **extra):
+        if not self.record:
+            return
+        self.check()
+        s = self.goals.read()
+        if change:
+            self.history = (
+                self.history + [{"at": int(time.time()), "change": change}]
+            )[-20:]
+        self.rev = self.app.cases.update(
+            self.record.case,
+            self.rev,
+            history=self.history,
+            goals=s.get("goals", {}),
+            question=s.get("question", ""),
+            **extra,
+        )
+
+    async def connect(self):
+        self.check()
+        self.idle.paused = False
+        self.idle.activity("connect", True)
+        try:
+            if self.mode == "voice":
+                if self.voice is None or self.voice.closed:
+                    self.voice = Voice(self.app.studio, self.call.thread)
+                    self.voice.activity = lambda: self.idle.activity("input", False)
+                    await self.voice.start()
+                self.check()
+                return self.voice.ticket()
+            return {}
+        finally:
+            self.idle.activity("connect", False)
+
+    def remind(self):
+        self.offer = None
+        if key := self.goals.reminder(True):
+            self.spawn(self.say(airline.answer(key, self.lang)))
+
+    def spawn(self, job):
+        task = asyncio.create_task(job)
+        self.jobs.add(task)
+        self.idle.activity(task, True)
+
+        def done(t):
+            self.jobs.discard(t)
+            self.idle.activity(t, False)
+            if (
+                not t.cancelled()
+                and t.exception()
+                and not isinstance(t.exception(), Denied)
+            ):
+                try:
+                    self.event("error", "unknown")
+                except Denied:
+                    pass
+
+        task.add_done_callback(done)
+
+    async def say(self, text, guard=None):
+        async with self.speaker:
+            self.check()
+            if self.idle.paused or (guard and not guard()):
+                return
+            self.serial += 1
+            self.event("assistant", text)
+            self.save()
+            if self.voice and not self.voice.closed:
+                self.event("playback", "unknown")
+                await self.voice.speak(text, self.lang)
+
+    def interrupt(self):
+        self.offer = None
+        self.serial += 1
+        if self.voice and not self.voice.closed:
+            self.voice.session.interrupt()
+            self.event("interrupt", "unknown")
+
+    def search(self, target):
+        key = "bags" if target == "bags" else "route"
+        rev = self.goals.ask(key, target)
+        self.event("lookup", target)
+        self.save(target)
+        self.spawn(self.work(key, target, rev))
+
+    async def work(self, key, target, rev):
+        start = time.monotonic()
+        until = start + 20
+        await asyncio.sleep({"Berlin": 4, "Hamburg": 1.5, "bags": 0.3}[target])
+        advice = await compare(
+            Request(
+                goal=key,
+                target=target,
+                revision=rev,
+                preference="before connection, no alternate airport"
+                if target == "Hamburg"
+                else "direct",
+            )
+        )
+        self.check()
+
+        def accept(status):
+            return self.goals.admit(key, rev, status, time.monotonic(), until)
+
+        if not accept("open"):
+            self.event("stale", key)
+            return
+        self.event(
+            "result",
+            {
+                "target": target,
+                "evidence": advice.evidence,
+                "ms": round(1000 * (time.monotonic() - start)),
+            },
+        )
+        await self.say(
+            airline.answer(advice.target, self.lang, self.more), lambda: accept("ready")
+        )
+
+    def bind(self, text):
+        r = airline.identity(text)
+        if self.record:
+            return "restricted"
+        if r is None or not airline.allowed(r):
+            return "verify"
+        try:
+            self.call = self.app.pages.claim(self.call, r.subject, r.case)
+        except Denied:
+            return "restricted"
+        self.record = r
+        case = self.app.cases.read(r.case)
+        self.rev = case["revision"]
+        self.history = case["history"]
+        self.scope = r.case
+        if journal.pending(self.app.root, r.case + "-callback") and not journal.pending(
+            self.app.root, r.case
+        ):
+            self.scope += "-callback"
+        if case["question"]:
+            self.goals.apply("question", case["question"])
+        for key, goal in case["goals"].items():
+            if goal["status"] != "sent" and key not in self.goals.read().get(
+                "goals", {}
+            ):
+                self.search(goal["target"])
+        self.event("verified", "verified")
+        self.save()
+        return "verified"
+
+    def message(self, text):
+        self.check()
+        if self.idle.paused:
+            raise Denied()
+        self.idle.activity("input", False)
+        self.event("caller", text)
+        pending, self.offer = self.offer, None
+        if self.voice and self.speaker.locked():
+            self.interrupt()
+        self.more = any(w in text.casefold() for w in ("detail", "explain", "erklär"))
+        intents = airline.intent(text)
+        for intent in intents:
+            if self.goals.read().get("question") and text.casefold().strip() in {
+                "ber",
+                "berlin brandenburg",
+            }:
+                self.goals.apply("question", "")
+                intent = "help"
+            if intent in {"Berlin", "Hamburg", "bags"}:
+                self.search(intent)
+                continue
+            if intent == "origin":
+                self.goals.apply("question", "origin")
+            if intent == "identify":
+                intent = self.bind(text)
+            if intent in {"callback", "rail", "flight", "status", "agree"}:
+                self.action(intent, pending)
+            else:
+                self.spawn(self.say(airline.answer(intent, self.lang)))
+
+    def action(self, intent, pending):
+        def tell(code):
+            self.spawn(self.say(airline.answer(code, self.lang)))
+
+        if not self.record:
+            return tell("verify")
+        if intent == "status":
+            return self.receipt(journal.readback(self.app.root, self.scope))
+        if intent != "agree":
+            self.scope = self.record.case + (
+                "-callback" if intent == "callback" else ""
+            )
+            prior = journal.readback(self.app.root, self.scope)
+            if prior:
+                return self.receipt(prior)
+            terms = airline.terms(intent, self.record)
+            if not terms:
+                return tell("restricted")
+
+            async def offer():
+                if self.mode == "voice":
+                    # No verified last-rendered sample. Never infer consent from audio.
+                    return await self.say(airline.answer(intent, self.lang))
+                await self.say(airline.answer(intent, self.lang))
+                if self.sequence == seq + 1:
+                    self.offer = (terms, time.monotonic() + 30, self.serial, self.lang)
+
+            seq = self.sequence
+            self.spawn(offer())
+            return
+        if (
+            not pending
+            or pending[1] <= time.monotonic()
+            or pending[2:] != (self.serial, self.lang)
+        ):
+            return tell("repeat")
+        terms = pending[0]
+        if airline.terms(terms["kind"], self.record) != terms:
+            return tell("repeat")
+        self.check()
+        if journal.pending(self.app.root, self.scope):
+            return self.receipt(journal.readback(self.app.root, self.scope))
+        op = secrets.token_hex(16)
+        self.save("pending", operation=op)
+        row = journal.execute(self.app.root, op, self.scope, terms)
+        self.receipt(row)
+
+    def receipt(self, row):
+        if row:
+            self.event("receipt", row["state"])
+            if not self.history or self.history[-1]["change"] != row["state"]:
+                self.save(row["state"], operation=row["id"])
+        self.spawn(self.say(airline.result(row, self.lang)))
+
+    async def close(self):
+        self.offer = None
+        if self.voice:
+            await self.voice.close()
+        self.event("pause", "pause")
+
+    async def finish(self):
+        self.closed = True
+        for t in tuple(self.jobs):
+            t.cancel()
+        await asyncio.gather(*self.jobs, return_exceptions=True)
+        if self.voice:
+            await self.voice.close()

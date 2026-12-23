@@ -45,7 +45,7 @@ def pending(root, scope):
         ).fetchone()
 
 
-def readback(root, scope):
+def readback(root, scope, *, persist=True):
     row = pending(root, scope)
     if not row:
         return None
@@ -58,11 +58,12 @@ def readback(root, scope):
     state, ref = "unknown", None
     if receipt and receipt[0] in ("confirmed", "rejected", "pending") and receipt[1]:
         state, ref = receipt
-    with connect(root / "actions") as db:
-        db.execute(
-            "update actions set state=?,receipt=coalesce(?,receipt) where id=?",
-            (state, ref, op),
-        )
+    if persist:
+        with connect(root / "actions") as db:
+            db.execute(
+                "update actions set state=?,receipt=coalesce(?,receipt) where id=?",
+                (state, ref, op),
+            )
     return {"id": op, "state": state, "ref": ref, "terms": json.loads(terms)}
 
 

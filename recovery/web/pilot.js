@@ -1,0 +1,250 @@
+const $ = id => document.getElementById(id);
+const tr = (en,de) => $("language").value === "en" ? en : de;
+let page="", generation=0, current=null, directory=[], index=0, panel="hotline";
+const opened = new Set(), scroll = new Map();
+const wave=$("wave"),pen=wave.getContext("2d");
+const labels={
+  caller:["You","Du"],assistant:["Assistant","Assistenz"],lookup:["Lookup","Suche"],
+  stale:["Superseded","Veraltet"],result:["Recommendation","Empfehlung"],pause:["Paused","Pausiert"],
+  interrupt:["Interrupted","Unterbrochen"],receipt:["Outcome","Ergebnis"],verified:["Verified","Bestätigt"],
+  playback:["Playback","Wiedergabe"],error:["Unavailable","Nicht verfügbar"],
+  confirmed:["Confirmed","Bestätigt"],pending:["Pending","Ausstehend"],unknown:["Unknown","Unbekannt"],
+  stranded:["Stranded","Gestrandet"],rejected:["Rejected","Abgelehnt"],bags:["Baggage","Gepäck"],
+  sent:["Sent","Gesendet"],open:["Open","Offen"],ready:["Ready","Bereit"]
+};
+const label = k => labels[k] ? tr(...labels[k]) : k;
+function node(tag,text){const n=document.createElement(tag); n.textContent=text; return n}
+async function request(op, body={}) {
+  const snapshot=page,gen=generation;
+  const response=await fetch("/api/"+op,{method:"POST",headers:{"Content-Type":"application/json","X-Page":page},
+    body:JSON.stringify(op==="entry"?body:{...body,generation})});
+  if(snapshot!==page||gen!==generation)throw Error("stale");
+  if(!response.ok)throw Error(String(response.status));
+  return response.json();
+}
+function failure(e){
+  if(e.message==="stale")return;
+  if(e.message==="403"){clearPage();return}
+  $("fault").textContent=tr("Connection interrupted. Try again.","Verbindung unterbrochen. Versuche es erneut.");
+}
+$("login").onsubmit=async e=>{
+  e.preventDefault();
+  try{
+    const d=await request("entry",{password:$("code").value});
+    page=d.page; generation=d.generation; $("gate").hidden=true; $("workspace").hidden=false;
+    $("error").textContent=""; $("code").value=""; show("hotline"); draw();
+  }catch{$("error").textContent=tr("Check the entry code or try again later.","Prüfe den Zugangscode oder versuche es später erneut.")}
+};
+async function refresh(){
+  directory=await request("directory");
+  renderTable();
+}
+function renderTable(){
+  const q=$("search").value.toLowerCase(),sort=$("sort").value;
+  const list=directory.filter(r=>[r.name,r.city,r.flight,r.destination,r.status].join(" ").toLowerCase().includes(q))
+    .sort((a,b)=>a[sort].localeCompare(b[sort]));
+  const pages=Math.max(1,Math.ceil(list.length/3));
+  index=Math.min(index,pages-1);
+  $("prev").disabled=!index; $("next").disabled=index+1>=pages;
+  $("page").textContent=(index+1)+" / "+pages;
+  $("rows").replaceChildren();
+  for(const r of list.slice(index*3,index*3+3)){
+    const row=node("tr",""),cell=node("td",""),toggle=node("button",r.name);
+    toggle.setAttribute("aria-expanded",opened.has(r.flight));
+    toggle.onclick=()=>{opened.has(r.flight)?opened.delete(r.flight):opened.add(r.flight);renderTable()};
+    cell.append(toggle);row.append(cell,node("td",r.flight+" · BER → "+r.destination),node("td",label(r.status)));
+    $("rows").append(row);
+    if(!opened.has(r.flight))continue;
+    const sub=node("tr",""),details=node("td","");details.colSpan=3;
+    details.append(node("strong",tr("Birth year and home city","Geburtsjahr und Wohnort")+" · "+r.year+" · "+r.city),
+      node("p",r.status==="stranded"?tr("Try asking about alternatives or a second bag.","Frage nach Alternativen oder einem zweiten Koffer."):tr("Ask about the outcome of the last request.","Frage nach dem Ergebnis der letzten Anfrage.")),
+      node("p",tr("Rehearsal history","Verlauf der Probe")+" · "+(r.history.length?"":tr("No entries","Keine Einträge"))));
+    for(const h of r.history)details.append(node("p",new Date(h.at*1000).toLocaleString(document.documentElement.lang)+" · "+label(h.change)));
+    if(r.callback)details.append(node("p",tr("Callback","Rückruf")+" · "+label(r.callback)));
+    sub.append(details);$("rows").append(sub);
+  }
+}
+$("search").oninput=$("sort").onchange=()=>{index=0;renderTable()};
+$("prev").onclick=()=>{index--;renderTable()};$("next").onclick=()=>{index++;renderTable()};
+function show(id){
+  scroll.set(panel,window.scrollY);panel=id;
+  for(const btn of document.querySelectorAll("[data-panel]")){
+    $(btn.dataset.panel).hidden=btn.dataset.panel!==id;
+    btn.setAttribute("aria-pressed",btn.dataset.panel===id);
+  }
+  $("mini").hidden=!current||panel==="hotline";
+  if(id==="directory")refresh().then(()=>window.scrollTo(0,scroll.get(id)||0)).catch(failure);
+  window.scrollTo(0,scroll.get(id)||0);
+}
+for(const btn of document.querySelectorAll("[data-panel]"))btn.onclick=()=>show(btn.dataset.panel);
+function renderCall(){
+  const x=current;
+  $("setup").hidden=!!x;$("active").hidden=!x;$("mini").hidden=!x||panel==="hotline";
+  $("miniMute").hidden=$("mute").hidden=$("interrupt").hidden=!x||x.chat;
+  $("resume").hidden=!x?.paused;$("mute").disabled=$("miniMute").disabled=!!x?.paused;
+  $("chatForm").hidden=!x;$("chatInput").disabled=$("sendChat").disabled=!x||x.paused;
+  $("status").textContent=!x?tr("Call or start a chat","Anrufen oder schreiben"):x.paused?label("pause"):x.chat?"Chat":tr("In call","Im Gespräch");
+  $("hint").textContent=!x||x.chat?tr("Your microphone stays off in chat.","Im Chat bleibt das Mikrofon aus."):tr("Type your lines. Listen to the reply.","Tippe deine Beiträge und höre die Antwort.");
+  $("mode").textContent=x?.paused?tr("Resume to continue.","Fortsetzen, um weiterzumachen."):"";
+  $("miniMute").textContent=x?.muted?tr("Unmute","Ton an"):tr("Mute","Stumm");
+  $("mute").querySelector("span").textContent=$("miniMute").textContent;
+  $("mute").setAttribute("aria-pressed",String(!!x?.muted));
+}
+async function media(x,d){
+  if(!d.ticket||current!==x)return;
+  const lk=window.LivekitClient,room=new lk.Room({audioCaptureDefaults:{echoCancellation:true,noiseSuppression:true}});
+  x.room=room;
+  room.on(lk.RoomEvent.TrackSubscribed,(track,pub,p)=>{
+    if(current!==x||room!==x.room||p.identity!=="assistant")return;
+    const a=track.attach();a.autoplay=true;document.body.append(a);
+    x.audio=a;
+    const ac=x.context;
+    x.output=ac.createAnalyser();
+    ac.createMediaStreamSource(new MediaStream([track.mediaStreamTrack])).connect(x.output);
+  });
+  room.on(lk.RoomEvent.TrackUnsubscribed,t=>t.detach().forEach(a=>a.remove()));
+  await room.connect(d.url,d.ticket);
+  if(current!==x||x.room!==room)return room.disconnect();
+  await room.localParticipant.setMicrophoneEnabled(!x.muted);
+  await room.startAudio();
+  const mic=room.localParticipant.getTrackPublication(lk.Track.Source.Microphone)?.track;
+  if(mic){
+    x.input=x.context.createAnalyser();
+    x.context.createMediaStreamSource(new MediaStream([mic.mediaStreamTrack])).connect(x.input);
+  }
+  room.on(lk.RoomEvent.Disconnected,()=>{
+    if(current!==x||x.room!==room||x.paused||x.retry||x.ending)return;
+    x.retry=true;
+    request("events").then(d=>{update(x,d);if(!d.paused&&!x.ending)return request("rejoin").then(data=>media(x,data))}).catch(failure);
+  });
+}
+function disconnect(x){
+  const room=x.room;x.room=null;x.audio?.remove();x.output=null;
+  return room?.disconnect();
+}
+function filter(){
+  for(const n of $("events").children)n.hidden=!n.textContent.toLowerCase().includes($("filter").value.toLowerCase());
+}
+$("filter").oninput=filter;
+function update(x,d){
+  if(x!==current||x.ending)return;
+  $("models").textContent=tr("Models","Modelle")+" · "+d.models.join(" / ");
+  $("metrics").textContent=tr("Usage unknown · Cost $0 · Audio frames ","Verbrauch unbekannt · Kosten $0 · Audioframes ")+(d.input??"–");
+  $("goals").textContent=Object.values(d.goals).map(g=>label(g.target)+" · "+label(g.status)).join(" / ");
+  for(const ev of d.events){
+    if(ev.id<=x.last)continue;
+    x.last=ev.id;
+    const box=node("details","");
+    box.append(node("summary",ev.ms+" ms · "+label(ev.kind)),node("p",typeof ev.value==="string"?label(ev.value):JSON.stringify(ev.value)));
+    $("events").append(box);
+    if($("events").children.length>150)$("events").firstChild.remove();
+    if(ev.kind==="receipt"&&panel==="directory")refresh().catch(failure);
+    if(!["assistant","caller"].includes(ev.kind))continue;
+    const item=node("div",""); item.className="entry"+(ev.kind==="caller"?" you":"");
+    item.append(node("small",label(ev.kind)),node("p",ev.value));
+    $("transcript").append(item);$("empty").hidden=true;$("transcript").hidden=false;
+    if(panel==="hotline")$("transcript").scrollTop=$("transcript").scrollHeight;
+  }
+  filter();
+  if(d.paused&&!x.paused){x.paused=true;disconnect(x);renderCall();draw()}
+  const seconds=Math.floor((performance.now()-x.start)/1000);
+  $("timer").textContent=[Math.floor(seconds/60),seconds%60].map(n=>String(n).padStart(2,"0")).join(":");
+}
+async function watch(x){
+  if(x!==current||x.ending)return;
+  try{const data=await request("events");if(!x.resuming)update(x,data)}catch(e){failure(e)}
+  if(x===current&&!x.ending)x.timer=setTimeout(()=>watch(x),300);
+}
+$("consent").onchange=()=>{$("start").disabled=$("chat").disabled=!$("consent").checked};
+$("setup").onsubmit=async e=>{
+  e.preventDefault();
+  if(current||!$("consent").checked)return;
+  const chat=e.submitter===$("chat");
+  const x=current={chat,muted:false,paused:false,last:0,start:performance.now()};
+  try{
+    if(!chat){x.context=new AudioContext();await x.context.resume()}
+    const d=await request("start",{consent:true,mode:chat?"chat":"voice",lang:$("language").value});
+    generation=d.generation;
+    renderCall();draw();watch(x);await media(x,d);
+  }catch(err){await end();failure(err)}
+};
+$("chatForm").onsubmit=async e=>{
+  e.preventDefault();
+  const text=$("chatInput").value.trim();if(!text)return;
+  $("chatInput").value="";
+  try{await request("message",{text,lang:$("language").value})}catch(err){failure(err)}
+};
+$("interrupt").onclick=()=>request("interrupt").catch(failure);
+$("resume").onclick=async()=>{
+  const x=current;x.resuming=true;
+  try{const d=await request("resume");x.paused=false;x.retry=false;await media(x,d);renderCall();draw()}
+  catch(e){failure(e)}finally{x.resuming=false}
+};
+$("miniMute").onclick=$("mute").onclick=async()=>{
+  const x=current;if(!x?.room)return;
+  await x.room.localParticipant.setMicrophoneEnabled(x.muted);
+  x.muted=!x.muted;renderCall();
+};
+function reset(){
+  const x=current;current=null;
+  if(x){clearTimeout(x.timer);cancelAnimationFrame(x.animation);disconnect(x);x.context?.close()}
+  for(const id of ["transcript","goals","models","metrics","events","fault"])$(id).replaceChildren();
+  $("timer").textContent="00:00";$("consent").checked=false;$("consent").onchange();
+  $("transcript").hidden=true;$("empty").hidden=false;$("chatInput").value=$("filter").value="";
+  renderCall();draw();
+}
+function clearPage(){
+  page="";generation=0;directory=[];index=0;opened.clear();scroll.clear();
+  $("rows").replaceChildren();$("search").value="";$("sort").value="name";
+  reset();$("workspace").hidden=true;$("gate").hidden=false;
+}
+function stopUpdates(){if(current){current.ending=true;clearTimeout(current.timer)}}
+async function end(){
+  stopUpdates();
+  try{const d=await request("end");generation=d.generation;reset()}catch{clearPage()}
+}
+$("miniEnd").onclick=$("hangup").onclick=end;
+$("logout").onclick=async()=>{stopUpdates();try{await request("logout")}finally{clearPage()}};
+window.addEventListener("pagehide",clearPage);
+$("language").addEventListener("change",()=>{
+  renderTable();renderCall();
+  if(current)request("language",{lang:$("language").value}).catch(failure);
+});
+function volume(analyser){
+  if(!analyser)return 0;
+  const b=new Uint8Array(analyser.frequencyBinCount);analyser.getByteFrequencyData(b);return Math.max(...b)/255;
+}
+function draw(time = 0) {
+  const {clientWidth: width, clientHeight: height} = wave;
+  const scale = window.devicePixelRatio || 1;
+  if (wave.width !== Math.round(width * scale) || wave.height !== Math.round(height * scale)) {
+    wave.width = Math.round(width * scale);
+    wave.height = Math.round(height * scale);
+  }
+  pen.setTransform(scale, 0, 0, scale, 0, 0);
+  pen.clearRect(0, 0, width, height);
+  const call = current?.paused ? null : current;
+  const mic = call?.muted ? 0 : volume(call?.input);
+  const agent = volume(call?.output);
+  const intensity = Math.max(mic, agent);
+  const count = Math.floor(width / 7);
+  const step = width / count;
+  pen.lineWidth = 3.6;
+  pen.lineCap = "round";
+  for (let i = 0; i < count; i++) {
+    const x = step * (i + 0.5);
+    const envelope = Math.sin(Math.PI * x / width) ** 2;
+    const pulse = Math.abs(Math.sin(i * 0.21 + time * 0.005) * Math.cos(i * 0.73 - time * 0.003));
+    const level = call && !call.chat ? 0.05 + intensity * 0.9 : 0.55;
+    const bar = height * 0.48 * envelope * level * (0.25 + 0.75 * pulse);
+    pen.strokeStyle = agent > mic ? "#80e3ce" : "#ff996b";
+    pen.globalAlpha = 0.35 + 0.65 * envelope;
+    pen.beginPath();
+    pen.moveTo(x, height / 2 - bar);
+    pen.lineTo(x, height / 2 + bar);
+    pen.stroke();
+  }
+  if (call && !call.chat) {cancelAnimationFrame(call.animation);call.animation = requestAnimationFrame(draw)}
+}
+
+new ResizeObserver(() => { if (!current || current.paused) draw(); }).observe(wave);

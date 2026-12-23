@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f4f4f0">
+  <title data-en="SpreeAir · Rebooking hotline">SpreeAir · Umbuchungs-Hotline</title>
+  <link rel="icon" href="./assets/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./assets/style.css">
+  <link rel="stylesheet" href="./assets/live.css">
+  <script defer src="./assets/language.js"></script>
+  <link rel="stylesheet" href="./assets/pilot.css">
+  <script defer src="./assets/livekit.js"></script>
+  <script type="module" src="./assets/pilot.js"></script>
+</head>
+<body>
+  <header><nav>
+    <div class="brand"><img src="./assets/mark.svg" alt="">SpreeAir</div>
+    <span class="lab" data-en="Passenger service">Passagierservice</span>
+    <span class="airport"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11 1 7h2l4 3h4L7 1h3l6 9h5a2 2 0 0 1 0 4h-5l-6 9H7l4-9H7l-4 3H1l2-4Z" fill="currentColor" stroke="none"/></svg>BER</span>
+    <select id="language" aria-label="Sprache" data-aria="Language" autocomplete="off">
+      <option lang="en" value="en" selected>English</option>
+      <option lang="de" value="de">Deutsch</option>
+    </select>
+  </nav></header>
+  <main>
+    <section id="gate">
+      <div class="eyebrow"><i></i><span data-en="PRIVATE REHEARSAL">PRIVATE PROBE</span></div>
+      <h1 data-en="Rebooking hotline">Umbuchungs-Hotline</h1>
+      <form id="login"><label for="code" data-en="Entry code">Zugangscode</label>
+        <input id="code" type="password" required autocomplete="off">
+        <button data-en="Continue">Weiter</button></form>
+      <p role="alert" id="error"></p>
+    </section>
+    <div id="workspace" hidden>
+      <div class="toolbar">
+        <div class="tabs">
+          <button data-panel="directory" data-en="Passengers">Passagiere</button>
+          <button data-panel="hotline" data-en="Customer Service" aria-pressed="true">Kundenservice</button>
+          <button data-panel="developer" data-en="Developer">Entwickler</button>
+        </div>
+        <div id="mini" hidden>
+          <button id="miniMute" data-en="Mute">Stumm</button>
+          <button id="miniEnd" data-en="End call">Auflegen</button>
+        </div>
+        <button id="logout" data-en="End session">Abmelden</button>
+      </div>
+      <div id="directory" class="view" hidden>
+        <h1 data-en="Passengers">Passagiere</h1>
+        <p data-en="Fictional details for role-play. Browsing does not identify you to the assistant.">Fiktive Angaben zum Üben. Die Assistenz sieht nicht, wen du anschaust.</p>
+        <div class="filters"><input type="search" id="search" data-placeholder="Search passengers" data-aria="Search passengers" placeholder="Passagiere suchen" aria-label="Passagiere suchen">
+          <select id="sort" aria-label="Sortieren" data-aria="Sort"><option value="name" data-en="Name">Name</option><option value="flight" data-en="Flight">Flug</option><option value="status" data-en="Status">Status</option></select></div>
+        <section><table><thead><tr><th data-en="Passenger">Passagier</th><th data-en="Flight & route">Flug und Ziel</th><th>Status</th></tr></thead><tbody id="rows"></tbody></table></section>
+        <div class="filters"><button id="prev" data-en="Previous">Zurück</button><span id="page"></span><button id="next" data-en="Next">Weiter</button></div>
+      </div>
+      <div id="developer" class="view" hidden>
+        <h1 data-en="Developer">Entwickler</h1>
+        <p id="models"></p><p id="metrics"></p><p id="goals"></p>
+        <input id="filter" type="search" placeholder="Ereignisse filtern" data-placeholder="Filter events" aria-label="Filter" data-aria="Filter">
+        <section id="events"></section>
+      </div>
+      <div id="hotline" class="view">
+    <div class="intro">
+      <div>
+        <div class="eyebrow"><i></i><span data-en="STRIKE AT BER">STREIK AM BER</span></div>
+        <h1 data-en="Rebooking hotline">Umbuchungs-Hotline</h1>
+        <p id="welcome" hidden data-en="I’m SpreeAir’s AI assistant. You can speak or type in English or German.">Ich bin die KI-Assistenz von SpreeAir. Du kannst auf Deutsch oder Englisch sprechen oder schreiben.</p>
+      </div>
+      <span class="demo" data-en="Offline · Fictional bookings">Offline · Fiktive Buchungen</span>
+    </div>
+    <div class="desk">
+      <section class="phone" aria-label="Anruf" data-aria="Hotline">
+        <div class="stage">
+          <div class="row"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 15v-3a9 9 0 0 1 18 0v3M21 16c0 4-2 5-6 5"/><rect x="3" y="12" width="4" height="6" rx="2"/><rect x="17" y="12" width="4" height="6" rx="2"/></svg><span data-en="SpreeAir assistant">SpreeAir Assistenz</span></h2>
+            <time id="timer" aria-label="Gesprächsdauer" data-aria="Conversation duration">00:00</time></div>
+          <canvas id="wave" aria-hidden="true"></canvas>
+          <p id="status" role="status" data-en="Call or start a chat">Anrufen oder schreiben</p>
+          <p id="hint" data-en="Your microphone stays off in chat.">Im Chat bleibt das Mikrofon aus.</p>
+        </div>
+        <div class="panel">
+          <div id="fault" role="alert"></div>
+          <form id="setup">
+            <p id="privacy" data-en="Private offline rehearsal. Use fictional details only. Type your lines to simulate recognition. Calls use local audio. No real bookings or recordings.">Private Offline-Probe. Nur erfundene Daten nutzen. Tippe deine Beiträge ein. Anrufe nutzen lokales Audio. Keine echte Buchung oder Aufnahme.</p>
+            <label><input id="consent" type="checkbox" required autocomplete="off" aria-describedby="privacy"><span data-en="I agree to local processing for this rehearsal.">Ich stimme der lokalen Verarbeitung zu.</span></label>
+            <div class="controls">
+              <button id="start" type="submit" disabled>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h4l2 5-3 2a15 15 0 0 0 7 7l2-3 5 2v4q0 2-3 2A19 19 0 0 1 2 6q0-3 2-3Z"/></svg><span data-en="Call">Anrufen</span>
+              </button>
+              <button id="chat" type="submit" disabled>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 4V6a2 2 0 0 1 2-2ZM8 9h8m-8 4h5"/></svg><span data-en="Start chat">Chat starten</span>
+              </button>
+            </div>
+          </form>
+          <div id="active" hidden>
+            <p id="mode"></p><button id="interrupt" type="button" data-en="Interrupt">Unterbrechen</button>
+            <div class="controls">
+              <button id="resume" type="button" hidden data-en="Resume">Fortsetzen</button>
+              <button id="mute" aria-pressed="false" disabled>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4M9 22h6"/><path class="slash" d="M2 2l20 20"/></svg>
+                <span data-en="Mute">Stummschalten</span>
+              </button>
+              <button id="hangup">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 16q-1-2 0-4c5-6 15-6 20 0q1 2 0 4l-5 1-1-4a14 14 0 0 0-8 0l-1 4Z"/></svg><span data-en="Hang up">Auflegen</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section class="conversation" aria-labelledby="heading">
+        <div class="row">
+          <h2 id="heading" data-en="Conversation">Gesprächsverlauf</h2>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-9l-6 4v-4a2 2 0 0 1-1-2ZM8 9h8m-8 4h5"/></svg>
+        </div>
+        <dl id="booking" aria-label="Live-Buchungsstatus" data-aria="Live booking status" hidden>
+          <div><dt data-en="Identity">Identität</dt><dd id="bookIdentity">–</dd></div>
+          <div><dt data-en="Alternative flights">Ersatzflüge</dt><dd id="bookFlights">–</dd></div>
+          <div><dt data-en="Offer">Vorschlag</dt><dd id="bookOffer">–</dd></div>
+          <div><dt data-en="Result in SpreeAir">Ergebnis bei SpreeAir</dt><dd id="bookResult">–</dd></div>
+        </dl>
+        <div id="empty">
+          <span class="small" data-en="TRY SAYING">SO KANNST DU BEGINNEN</span>
+          <p data-en="“My flight was cancelled. How can I still get there today?”">„Mein Flug wurde gestrichen. Wie komme ich heute noch ans Ziel?“</p>
+          <p data-en="Have your SpreeAir booking details ready. We’ll check the latest updates and available seats.">Halte die Angaben zu deiner SpreeAir-Buchung bereit. Wir prüfen die aktuelle Lage und freie Plätze.</p>
+        </div>
+        <div class="stream" id="transcript" tabindex="0" role="log" aria-label="Beiträge und Aktionen" data-aria="Messages and actions" hidden></div>
+        <form id="chatForm" hidden>
+          <div class="composer">
+            <input id="chatInput" type="text" maxlength="1000" placeholder="Nachricht schreiben …" aria-label="Nachricht" data-aria="Message" data-placeholder="Write a message …" autocomplete="off" enterkeyhint="send" required disabled>
+            <button id="sendChat" type="submit" aria-label="Senden" data-aria="Send" disabled>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>
+            </button>
+          </div>
+        </form>
+      </section>
+    </div>
+    <footer><span>SpreeAir &nbsp; / &nbsp; BER</span><div data-en="AI assistant · Offline">KI-Assistenz · Offline</div></footer>
+  </div></div></main>
+</body>
+</html>

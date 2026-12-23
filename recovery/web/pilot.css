@@ -1,0 +1,40 @@
+#gate {max-width:430px;margin:12vh auto;padding:clamp(20px,4vw,36px)}
+#gate h1 {font-size:clamp(24px,6vw,32px);letter-spacing:-1px;margin:10px 0 24px}
+#login {display:grid;gap:12px}
+#login button {background:var(--ink);color:white;padding:13px;border-radius:12px}
+#error {color:#932b1c;margin-top:8px}
+#login input,.filters input,#filter,.filters select {background:white;border:1px solid #c9d4d7;border-radius:10px;padding:11px;width:100%}
+.toolbar,.tabs,.filters,#mini {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.toolbar {margin-top:14px;justify-content:space-between}
+.tabs {background:white;border:1px solid var(--edge);border-radius:14px;padding:4px;gap:0}
+.toolbar button,.filters button,#interrupt {padding:9px 14px;border-radius:10px}
+.tabs [aria-pressed=true],.filters button {background:var(--ink);color:white}
+.toolbar button:hover:not([aria-pressed=true]),#interrupt:hover {background:#ffe5d4}
+#logout,#miniEnd {color:#982416}
+#mini {gap:0}
+#interrupt {margin:0 auto 10px;color:#982416}
+#directory,#developer {margin:30px auto 60px}
+.filters,#filter {margin:16px 0}
+.filters input {max-width:520px;flex:1}
+.filters select {max-width:125px}
+table {border-collapse:collapse;width:100%;text-align:left}
+th,td,#events details {padding:16px;border-bottom:1px solid var(--edge);overflow-wrap:anywhere}
+th {color:var(--muted);font-size:14px}
+td button {text-align:left;text-decoration:underline;text-underline-offset:4px}
+td[colspan] {background:#fff7f0}
+td p {margin:6px 0}
+#events summary {cursor:pointer;font-weight:650}
+#events p {padding:6px 0}
+#developer>p {margin:10px 0;overflow-wrap:anywhere}
+#transcript {min-height:180px}
+#mode {margin-bottom:6px}
+@media(max-width:620px){
+ .toolbar,.tabs{gap:2px}.tabs{width:100%;justify-content:space-between}
+ .toolbar button{font-size:12px;padding:9px 4px}
+ .tabs button{flex:auto;min-height:38px;letter-spacing:-.3px}
+ #directory,#developer{margin-top:12px}
+ td,th{font-size:12px;padding:9px 6px}
+ td button{font-size:13px}
+ table{table-layout:fixed}
+}
+.tabs button {transition:none}
