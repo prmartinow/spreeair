@@ -98,3 +98,13 @@ def test_airline(failure):
         assert len(calls) == 1
     if failure == "timeout":
         assert len(calls) == 2
+
+
+def test_conflict():
+    from domains.spreeair.options import CONNECTION, OPTIONS, shortlist
+
+    assert shortlist(OPTIONS, CONNECTION, "Hamburg") == ("direct-rail", ["SPR204"])
+    assert shortlist([OPTIONS[0], OPTIONS[2]], CONNECTION, "Hamburg") == (
+        None,
+        ["SPR204"],
+    )

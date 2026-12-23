@@ -14,7 +14,7 @@ def enter(runtime):
 
 
 async def turn(x, text):
-    x.message(text)
+    x.message(text, x.sequence)
     if x.jobs:
         await asyncio.gather(*x.jobs)
 
@@ -34,6 +34,10 @@ def test_followup(tmp_path):
         assert not b.record and a.record
         await turn(a, "my flight")
         assert a.goals.read()["question"] == "origin"
+        await turn(a, "voucher")
+        a.message("yes", 0)
+        await asyncio.gather(*a.jobs)
+        assert not journal.pending(tmp_path, a.call.case)
         await turn(a, "voucher")
         a.interrupt()
         await turn(a, "yes")

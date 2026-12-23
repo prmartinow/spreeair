@@ -9,6 +9,12 @@ const address='http://127.0.0.1:8797';
  p.on("pageerror",e=>{errors.push(e.message); console.error(e.message)});
  p.on("console",m=>{if(m.type()==="error") errors.push(m.text().split("?")[0].slice(0,120))});
  p.setDefaultTimeout(9000);
+ const anonymous=await browser.newPage();
+ for(const path of ["directory","events","start","submit"]){
+   const response=await anonymous.request.post(address+"/api/"+path,{data:{generation:0}});
+   assert.equal(response.status(),403);
+ }
+ await anonymous.close();
  await p.goto(address);
  await p.fill("#code",process.env.REHEARSAL_PASSWORD);await p.click("#login button");
  const panel=id=>p.click('[data-panel="'+id+'"]');
@@ -39,9 +45,14 @@ const address='http://127.0.0.1:8797';
  await p.waitForSelector("td[colspan]");
  await panel("developer");await p.waitForSelector("#events details");
  await panel("hotline");assert.equal(await p.inputValue("#chatInput"),"draft");
- await send("callback");await wait("No real call");
- await send("yes");await wait("callback confirmed");
- await p.click("#hangup");await p.waitForSelector("#setup");
+ await p.selectOption("#language","de");
+ await send("Rückruf");await wait("kein echter Anruf");
+ await send("ja");await wait("Rückruf bestätigt");await wait("Europe/Berlin");
+ await p.selectOption("#language","en");await send("status");await wait("callback confirmed");
+
+ await panel("developer");await p.screenshot({path:"../.cache/inspector.png",fullPage:true});
+ await panel("directory");await p.waitForSelector("td[colspan]");await p.screenshot({path:"../.cache/passengers.png",fullPage:true});
+ await panel("hotline");await p.click("#hangup");await p.waitForSelector("#setup");
  console.log("Chat ok");
  await p.check("#consent");await p.click("#start");
  await p.waitForSelector("#active");

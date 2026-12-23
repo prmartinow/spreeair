@@ -178,7 +178,7 @@ $("chatForm").onsubmit=async e=>{
   e.preventDefault();
   const text=$("chatInput").value.trim();if(!text)return;
   $("chatInput").value="";
-  try{await request("message",{text,lang:$("language").value})}catch(err){failure(err)}
+  try{await request("message",{text,seen:current.last,lang:$("language").value})}catch(err){failure(err)}
 };
 $("interrupt").onclick=()=>request("interrupt").catch(failure);
 $("resume").onclick=async()=>{

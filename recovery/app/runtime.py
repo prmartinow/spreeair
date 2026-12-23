@@ -6,7 +6,7 @@ import time
 
 from adapters import journal
 from adapters.graph import Graph, Summaries
-from adapters.reason import Request, compare
+from adapters.reason import Request, durable
 from adapters.voice import Voice
 from core.goals import Coordinator
 from core.session import Denied, Idle, Sessions
@@ -67,6 +67,7 @@ class Interaction:
         self.mode = mode
         self.lang = lang
         self.goals = Coordinator(app.graph, call.thread)
+        self.speaking_goal = None
         self.idle = Idle()
         self.events = []
         self.record = None
@@ -163,7 +164,7 @@ class Interaction:
 
         task.add_done_callback(done)
 
-    async def say(self, text, guard=None):
+    async def say(self, text, guard=None, goal=None):
         async with self.speaker:
             self.check()
             if self.idle.paused or (guard and not guard()):
@@ -174,12 +175,20 @@ class Interaction:
                 self.save()
             if self.voice and not self.voice.closed:
                 self.event("playback", "unknown")
-                await self.voice.speak(text, self.lang)
+                self.speaking_goal = goal
+                try:
+                    await self.voice.speak(text, self.lang)
+                finally:
+                    self.speaking_goal = None
 
     def interrupt(self):
         self.offer = None
         self.serial += 1
         if self.voice and not self.voice.closed:
+            if self.speaking_goal:
+                key, rev = self.speaking_goal
+                self.goals.apply("interrupt", key, revision=rev)
+                self.save()
             self.voice.session.interrupt()
             self.event("interrupt", "unknown")
 
@@ -194,7 +203,8 @@ class Interaction:
         start = time.monotonic()
         until = start + 20
         await asyncio.sleep({"Berlin": 4, "Hamburg": 1.5, "bags": 0.3}[target])
-        advice = await compare(
+        advice = await durable(
+            self.call.thread,
             Request(
                 goal=key,
                 target=target,
@@ -202,7 +212,7 @@ class Interaction:
                 preference="before connection, no alternate airport"
                 if target == "Hamburg"
                 else "direct",
-            )
+            ),
         )
         self.check()
 
@@ -217,11 +227,15 @@ class Interaction:
             {
                 "target": target,
                 "evidence": advice.evidence,
+                "choice": advice.choice,
+                "conflicts": advice.conflicts,
                 "ms": round(1000 * (time.monotonic() - start)),
             },
         )
         await self.say(
-            airline.answer(advice.target, self.lang, self.more), lambda: accept("ready")
+            airline.answer(advice.target, self.lang, self.more),
+            lambda: accept("ready"),
+            (key, rev),
         )
 
     def bind(self, text):
@@ -267,13 +281,13 @@ class Interaction:
         self.save()
         return "verified"
 
-    def message(self, text):
+    def message(self, text, seen=None):
         self.check()
         if self.idle.paused:
             raise Denied()
         self.idle.activity("input", False)
         self.event("caller", text)
-        pending, self.offer = self.offer, None
+        pending, self.offer = self.offer if seen == self.sequence - 1 else None, None
         if self.voice and self.speaker.locked():
             self.interrupt()
         self.more = any(w in text.casefold() for w in ("detail", "explain", "erklär"))

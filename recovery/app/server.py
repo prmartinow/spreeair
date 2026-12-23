@@ -77,7 +77,7 @@ def build(root, password):
             "directory": set(),
             "start": {"lang", "mode", "consent"},
             "events": set(),
-            "message": {"text", "lang"},
+            "message": {"text", "lang", "seen"},
             "interrupt": set(),
             "end": set(),
             "logout": set(),
@@ -157,7 +157,9 @@ def build(root, password):
                 ):
                     raise Denied()
                 x.lang = data["lang"]
-                x.message(data["text"].strip())
+                if type(data["seen"]) != int:
+                    raise Denied()
+                x.message(data["text"].strip(), data["seen"])
             if op == "language":
                 x.lang = data["lang"]
             if op == "interrupt":
