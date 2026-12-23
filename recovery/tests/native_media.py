@@ -203,6 +203,10 @@ async def exercise(studio, kind):
         )
     worker, caller = rtc.Room(), rtc.Room()
     tracks = asyncio.Queue()
+    microphone_closed = asyncio.Event()
+    reply_closed = asyncio.Event()
+    worker.on("track_unsubscribed", lambda *_: microphone_closed.set())
+    caller.on("track_unsubscribed", lambda *_: reply_closed.set())
     caller.on("track_subscribed", lambda t, *_: tracks.put_nowait(t))
 
     async def lookup(topic):
@@ -264,20 +268,29 @@ async def exercise(studio, kind):
             assert GEMINI in str(captured[0])
         print(kind, "400 Hz input, 800 Hz reply, one socket, public tools only")
     finally:
-        if sender:
-            sender.cancel()
-            await asyncio.gather(sender, return_exceptions=True)
-        if stream:
-            await stream.aclose()
-        if published:
-            await caller.local_participant.unpublish_track(published.sid)
-        if source:
-            await source.aclose()
-        await x.close()
-        await caller.disconnect()
-        await worker.disconnect()
-        await runner.cleanup()
-        redirect.close()
+        try:
+            if sender:
+                sender.cancel()
+                await asyncio.gather(sender, return_exceptions=True)
+            if stream:
+                await stream.aclose()
+            # Close SDK-owned streams before removing their underlying RTC tracks.
+            await x.close()
+            if published:
+                await caller.local_participant.unpublish_track(published.sid)
+            if source:
+                await source.aclose()
+            if completed.is_set():
+                for sid in list(worker.local_participant.track_publications):
+                    await worker.local_participant.unpublish_track(sid)
+                await asyncio.wait_for(
+                    asyncio.gather(microphone_closed.wait(), reply_closed.wait()), 2
+                )
+        finally:
+            await caller.disconnect()
+            await worker.disconnect()
+            await runner.cleanup()
+            redirect.close()
 
 
 async def run():
