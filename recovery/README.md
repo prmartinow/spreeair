@@ -440,3 +440,27 @@ offer display and audio acknowledgement fixture. Use tests/test_rebooking.py
 for spoken approval and loss scenarios against the offline airline.
 Withdraw the two voice switches and socket together to restore advisory
 calls, retaining the ledger, call limits, deadlines and chat access.
+
+### Continuing a fictional case and requesting a callback
+
+Update the existing web, private booking agent and Opal preview worker together.
+Retain the original /journal volume and database across upgrades and rollback.
+The agent adds a separate callback table and a LangGraph case store beside the
+journal. Keep the existing private sockets and role locks. No new public routes.
+The private connector must allow the additional competition POST /api/v1/rueckruf
+only from the booking agent with passagierId, grund and zusammenfassung.
+Keep retries off. The worker keeps read access only.
+
+Reverify a fictional passenger on every new call. Try “today only” or “nur
+morgen”, then “either day” or “beide Tage”. Inventory and case checks run
+concurrently. The desk uses structured constraints and current rules. It
+does not send transcripts to an additional model. Interrupted offers require
+fresh terms. In-call silence keeps the authorized connection open and metered.
+End the call to disconnect. Never reuse a previous approval.
+
+“Callback in the afternoon” or “Rückruf am Vormittag” prepares a separate
+fictional request. Wait for the complete question before agreeing. Only the
+preferred window goes in the handoff. The current competition receipt proves
+a request without assigning a slot. No real call occurs. Ask “Callback status”
+or “Rückrufstatus” after identification to check a prior request. An ambiguous
+result remains held across restarts. Never resubmit it as a status check.

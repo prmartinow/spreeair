@@ -23,6 +23,11 @@ from tests.test_runtime import enter, lines, turn
         "browser",
         "voice",
         "voice_de",
+        "voice_callback",
+        "voice_resume",
+        "case_resume",
+        "callback_lost",
+        "callback_refused",
         "voice_mismatch",
         "voice_early",
         "voice_ambiguous",
@@ -103,6 +108,21 @@ def test_changes(case, tmp_path, monkeypatch):
                     "fluege/F-23": f,
                 }[path],
             )
+        if path == "rueckruf":
+            data = json.loads(req.content)
+            assert set(data) == {"grund", "zusammenfassung", "passagierId"}
+            assert req.method == "POST" and data["passagierId"] == "P-1"
+            assert (
+                "Petra" not in data["zusammenfassung"]
+                and len(data["zusammenfassung"]) >= 20
+            )
+            assert agent.callback_record("P-1") == ("unknown",)
+            posts.append(path)
+            if case == "callback_lost":
+                raise httpx.ReadTimeout("unknown")
+            if case == "callback_refused":
+                return httpx.Response(409)
+            return httpx.Response(201, json={"rueckrufId": "C-1"})
         assert path == "umbuchung" and req.method == "POST"
         assert json.loads(req.content) == {"passagierId": "P-1", "flugId": "F-23"}
         op = agent.record("P-1")
@@ -154,6 +174,45 @@ def test_changes(case, tmp_path, monkeypatch):
                 return
             if case == "browser":
                 await check_chat(tmp_path, monkeypatch, posts)
+                return
+            if case in {"case_resume", "callback_lost", "callback_refused"}:
+                chat.lang = "en"
+                await turn(chat, "Petra Müller 1971 Leipzig")
+                await turn(chat, "Today only, I have a complaint about baggage")
+                assert "No match" in lines(chat)[-1] and "Baggage" in lines(chat)[-1]
+                await turn(chat, "Rebook SPR 23")
+                assert "conflicts" in lines(chat)[-1] and not chat.decision
+                await chat.finish()
+                await runner.cleanup()
+                runner = await start()
+                chat = enter(Runtime(tmp_path, None))
+                chat.lang = "en"
+                await turn(chat, "Callback")
+                assert not chat.decision and "Baggage" not in lines(chat)[-1]
+                await turn(chat, "Petra Müller 1971 Leipzig")
+                assert "No match" in lines(chat)[-1] and "Baggage" in lines(chat)[-1]
+                await turn(chat, "Either day")
+                assert "SPR 23" in lines(chat)[-1]
+                await turn(chat, "Callback in the afternoon")
+                assert "afternoon" in lines(chat)[-1]
+                assert chat.decision and "callback" in lines(chat)[-1]
+                await turn(chat, "No")
+                assert not posts
+                await turn(chat, "Callback")
+                await turn(chat, "Yes, please")
+                outcome = {
+                    "case_resume": "No time assigned",
+                    "callback_lost": "unconfirmed",
+                    "callback_refused": "declined",
+                }[case]
+                assert outcome in lines(chat)[-1]
+                await runner.cleanup()
+                runner = await start()
+                await turn(chat, "Callback status")
+                assert outcome in lines(chat)[-1]
+                await turn(chat, "Callback")
+                assert not chat.decision and posts == ["rueckruf"]
+                assert agent.record("P-1") is None
                 return
             await turn(chat, "Rebook SPR 23")
             assert not chat.decision
@@ -326,6 +385,34 @@ async def spoken_change(case, tmp_path, monkeypatch, posts, flight):
     try:
         say("Petra Müller 1971 Leipzig")
         assert "SPR 23" in await desk.options()
+        if case == "voice_callback":
+            native._speech(SimpleNamespace(new_state="away"))
+            await asyncio.gather(*desk.signals)
+            assert events[-1] == {"signal": "quiet"}
+            say("Please call me back")
+            await asyncio.gather(*desk.signals)
+            assert events[-1] == {"signal": "resume"}
+            question = await desk.options()
+            assert "callback" in question and not posts
+            say(events[-1]["offer"], role="assistant")
+            await desk.render
+            say("Yes, please.")
+            assert "No time assigned" in await desk.options()
+            say("Callback status")
+            assert "No time assigned" in await desk.options()
+            assert posts == ["rueckruf"]
+            return
+        if case == "voice_resume":
+            say("Rebook SPR 23.")
+            assert "SPR 23" in await desk.options()
+            native._state(SimpleNamespace(new_state="speaking"))
+            say("Stop.")
+            await asyncio.gather(*desk.signals)
+            assert events[-1] == {"signal": "interrupt"} and not desk.offer
+            say("Yes, please.")
+            assert "fresh offer" in await desk.options()
+            assert not posts
+            return
         if case == "voice_sid":
             desk.sids = ["PA_x", "PA_b"]
         say("Umbuchen auf SPR 23." if lang == "de" else "Rebook S P R 23.")

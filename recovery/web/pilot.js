@@ -19,7 +19,7 @@ if(demo){
 }
 let desk=null, competition=false;
 function guideBooking(){
-  copy("#privacy","Use a test passenger from Passengers. In chat, type “Rebook SPR 23” with the flight number you want, then check the date and time. Only an explicit yes to that offer changes the fictional booking. Type “Status” to check the result.","Wähle eine Testrolle unter Passagiere. Schreibe im Chat „Umbuchen SPR 23“ mit deiner gewünschten Flugnummer und prüfe Datum und Uhrzeit. Erst ein klares Ja zu diesem Angebot ändert die fiktive Buchung. Mit „Status“ prüfst du das Ergebnis.");
+  copy("#privacy","Use a test passenger. Try “tomorrow only”, “either day” or “callback in the afternoon”. Use the offered number in “Rebook SPR 23”. Confirm only after the full question. Ask for “Status” or “Callback status” to check the result. Fictional case preferences persist after logout. No real callbacks.","Nutze eine Testrolle. Probiere „nur morgen“, „beide Tage“ oder „Rückruf am Nachmittag“. Nenne die angebotene Nummer wie in „Umbuchen SPR 23“. Bestätige erst nach der vollständigen Frage. Prüfe „Status“ oder „Rückrufstatus“. Fiktive Fallwünsche bleiben nach Abmeldung gespeichert. Keine echten Anrufe.");
   copy("footer div","Competition API · Test bookings","Wettbewerbs-API · Testbuchungen");
 }
 let page="", generation=0, current=null, directory=[], index=0, panel="hotline";

@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 from adapters.public import SUPERSEDED, PublicLookup
-from domains.spreeair import itinerary, service
+from domains.spreeair import assistance, itinerary, service
 from domains.spreeair.cases import PEOPLE, ROLES, Challenge, competition_enabled
 from domains.spreeair.competition import Unavailable
 
@@ -72,6 +72,9 @@ class VoiceDesk(PublicLookup):
         self.challenge = Challenge(ROLES if self.competition else PEOPLE)
         self.record = None
         self.closed = False
+        self.context = None
+        self.changes = {}
+        self.guided = False
         self.revision = 0
         self.flight = None
         self.city = None
@@ -96,6 +99,7 @@ class VoiceDesk(PublicLookup):
             self.claim = None
         self.record = None
         self.challenge.clear()
+        self.changes.clear()
         self.flight = self.city = None
         self.revision += 1
 
@@ -107,6 +111,13 @@ class VoiceDesk(PublicLookup):
         )
         text = normalize_year(text)
         if self.competition:
+            self.changes.update(assistance.preferences(text))
+            if re.search(
+                r"\b(slowly|explain|details|langsam|erklären|genauer)\b", text, re.IGNORECASE
+            ):
+                self.guided = True
+            if re.search(r"\b(briefly|short|kurz)\b", text, re.IGNORECASE):
+                self.guided = False
             text = re.sub(r"\bMueller\b", "Müller", text, flags=re.IGNORECASE)
         super().receive(kind, text)
         if "bags" not in service.intent(text) and re.search(
@@ -171,6 +182,12 @@ class VoiceDesk(PublicLookup):
             return await super().lookup(topic)
         if not self.current():
             return SUPERSEDED
+        if topic == "bags":
+            return service.phrase(
+                self.language(),
+                "There is no verified baggage allowance in the strike rules. A specialist can check your bags by callback.",
+                "In den Streikregeln ist keine Freigepäckmenge bestätigt. Der Service kann das per Rückruf klären.",
+            )
         return service.phrase(
             self.language(),
             "No verified public route or baggage information.",
@@ -200,7 +217,14 @@ class VoiceDesk(PublicLookup):
         try:
             if self.competition:
                 result = await itinerary.competition_options(
-                    p, self.flight, lang, valid, self.acquire
+                    p,
+                    self.flight,
+                    lang,
+                    valid,
+                    self.acquire,
+                    self.context,
+                    dict(self.changes),
+                    self.guided,
                 )
                 return result if valid() else SUPERSEDED
             call = SimpleNamespace(

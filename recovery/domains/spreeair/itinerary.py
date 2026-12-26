@@ -127,7 +127,16 @@ def describe(record, options, lang):
     )
 
 
-async def competition_options(record, spoken_flight, lang, current, acquire):
+async def competition_options(
+    record,
+    spoken_flight,
+    lang,
+    current,
+    acquire,
+    context=None,
+    changes=None,
+    guided=False,
+):
     """Reuse the partner's verification, notices, seat and Berlin-time policies."""
     import asyncio
     import re
@@ -171,9 +180,46 @@ async def competition_options(record, spoken_flight, lang, current, acquire):
                     "Bereits umgebucht. Nichts geändert.",
                 )
             check(status == "GESTRANDET" and not trip.get("aktuellerFlug"))
-            result = await api.fluege()
+            from .assistance import advise
+
+            # A second, independently verified read can run alongside inventory.
+            goals = changes or {}
+            if context:
+                result, summary = await asyncio.gather(
+                    api.fluege(), context(record.subject, goals)
+                )
+                check(summary.get("state") == "context")
+                goals = summary["goals"]
+                if summary.get("held"):
+                    return phrase(
+                        lang,
+                        "A previous submission is on file. Ask for Status before another change.",
+                        "Ein Vorgang liegt vor. Bitte vor einer Änderung den Status prüfen.",
+                    )
+            else:
+                result = await api.fluege()
             check(result["status"] == "ok" and result.get("regelversion") == "v3")
-            flights = result["fluege"][:2]
+            flights, notes = advise(trip, result, goals, lang)
+            if context and summary.get("question"):
+                old = summary["question"]
+                if any(f["flugNr"].replace(" ", "") == old for f in flights):
+                    notes += " " + phrase(
+                        lang,
+                        f"To revisit {old}, request a fresh offer.",
+                        f"Für {old} bitte ein neues Angebot anfordern.",
+                    )
+            if goals.get("bags"):
+                notes += " " + phrase(
+                    lang,
+                    "Baggage allowance unverified. A specialist can check it by callback.",
+                    "Freigepäck ungeklärt. Der Service kann es per Rückruf prüfen.",
+                )
+            if guided and flights:
+                notes += " " + phrase(
+                    lang,
+                    "Only seats for your destination today or tomorrow count. Pick a flight number, then review the offer.",
+                    "Nur Plätze zu Ihrem Ziel heute oder morgen zählen. Wählen Sie eine Flugnummer und prüfen Sie das Angebot.",
+                )
             for f in flights:
                 check(
                     f["ziel"] == record.destination
@@ -191,7 +237,10 @@ async def competition_options(record, spoken_flight, lang, current, acquire):
             " Fictional exercise on 16 December 2026.",
             " Fiktive Übung vom 16. Dezember 2026.",
         )
+    label += " " + notes
     if not options:
+        if result["fluege"]:
+            return label
         return label + phrase(
             lang,
             " No eligible flight today or tomorrow. Nothing booked.",

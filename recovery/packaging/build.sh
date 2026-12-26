@@ -20,7 +20,7 @@ while read -r hash file; do
     cp "$out/wheelhouse/$file" "$ctx/wheelhouse/"
 done < "$manifest"
 (cd "$ctx/wheelhouse" && sha256sum -c - --quiet) < "$manifest"
-cp --parents worker.py adapters/{__init__,native,opal,public,desk,spoken}.py core/{__init__,goals}.py domains/spreeair/{service,cases,competition,itinerary,receiver}.py "$ctx"
+cp --parents worker.py adapters/{__init__,native,opal,public,desk,spoken}.py core/{__init__,goals}.py domains/spreeair/{assistance,service,cases,competition,itinerary,receiver}.py "$ctx"
 mkdir "$ctx/spreeair"
 cp ../spreeair/{__init__,strike,partner,consent}.py "$ctx/spreeair/"
 cp "$settings" "$ctx/worker_profile.py"

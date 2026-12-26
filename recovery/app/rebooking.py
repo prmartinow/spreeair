@@ -1,6 +1,7 @@
 """Private, one-replica competition agent. No TCP listener or team key."""
 
 import asyncio
+import hashlib
 import os
 import re
 import sqlite3
@@ -14,6 +15,8 @@ from aiohttp import web
 from spreeair.consent import clear_consent
 from spreeair.partner import Partner
 
+from adapters.graph import Summaries
+from domains.spreeair.assistance import valid_goals
 from domains.spreeair.cases import ROLES
 
 DB = Path("/journal/rebooking.sqlite")
@@ -78,17 +81,93 @@ def reconcile(person, row):
     return {"state": "pending" if state == "pending" else "unknown"}
 
 
+def callback_record(passenger):
+    with closing(sqlite3.connect(DB)) as db:
+        return db.execute(
+            "SELECT state FROM callbacks WHERE passenger=?", (passenger,)
+        ).fetchone()
+
+
+def save_callback(op, state, reference=None):
+    with closing(sqlite3.connect(DB)) as db, db:
+        db.execute(
+            "UPDATE callbacks SET state=?, reference=coalesce(reference,?) WHERE id=?",
+            (state, reference, op),
+        )
+    return {"state": "callback_" + state}
+
+
+def case_key(role, person):
+    scope = f"{role.subject}/{role.original}/{person['id']}/{os.getenv('SPREEAIR_SCENARIO_DATE', '')}"
+    return hashlib.sha256(scope.encode()).hexdigest()
+
+
+def summary(store, role, p, changes):
+    if not valid_goals(changes):
+        raise ValueError()
+    case = case_key(role, p)
+    old = store.read(case)
+    goals = old["goals"] | changes
+    if goals != old["goals"]:
+        store.update(case, old["revision"], goals=goals)
+    return goals
+
+
+async def callback_offer(api, person, goals, language, operation, status):
+    existing = callback_record(person["id"])
+    if existing or status:
+        return {"state": "callback_" + (existing[0] if existing else "absent")}
+    reason = "Beschwerde" if goals.get("complaint") else "Reiseberatung"
+    facts = [
+        f"Streik, Flug {person['ursprungsflug']} nach {person['ziel']}. Ersatzreise bitte prüfen."
+    ]
+    if goals.get("connection") or person.get("anschlussInfo"):
+        facts.append("Anschluss gefährdet.")
+    if goals.get("bags"):
+        facts.append("Gepäckfrage offen.")
+    if goals.get("day") in ("today", "tomorrow"):
+        facts.append(
+            "Flugwunsch heute." if goals["day"] == "today" else "Flugwunsch morgen."
+        )
+    window = goals.get("window")
+    if window:
+        facts.append(
+            "Rückrufwunsch vormittags (Berlin)."
+            if window == "am"
+            else "Rückrufwunsch nachmittags (Berlin)."
+        )
+    row = record(person["id"])
+    if row:
+        facts.append("Umbuchungsstand vor weiterer Bearbeitung prüfen: " + row[3] + ".")
+    result = await api.vorbereiten(
+        "rueckruf", grund=reason, zusammenfassung=" ".join(facts)
+    )
+    if result["status"] != "bestaetigung_noetig":
+        return {"state": "callback_invalid"}
+    question = result["frage_en" if language == "en" else "frage"]
+    if window:
+        when = {"am": ("morning", "vormittags"), "pm": ("afternoon", "nachmittags")}[
+            window
+        ]
+        question = (
+            f"Shall I request a fictional callback with a preference for the {when[0]}, Berlin time?"
+            if language == "en"
+            else f"Soll ich einen fiktiven Rückruf mit dem Wunsch {when[1]} nach Berliner Zeit anfordern?"
+        )
+    return {"state": "offer", "operation": operation, "question": question}
+
+
 class Booking(Partner):
     async def _submit(self, proposal):
-        if proposal.action != "umbuchung" or set(proposal.body) != {
-            "passagierId",
-            "flugId",
-        }:
+        if set(proposal.body) != {
+            "umbuchung": {"passagierId", "flugId"},
+            "rueckruf": {"passagierId", "grund", "zusammenfassung"},
+        }.get(proposal.action):
             raise PermissionError()
         return await super()._submit(proposal)
 
 
-async def prepare(api, role, number, language, operation):
+async def prepare(api, role, number, language, operation, store, changes):
     first, last = role.name.split()
     if (await api.suche(last, first))["status"] != "geburtsjahr_noetig":
         return None
@@ -102,6 +181,21 @@ async def prepare(api, role, number, language, operation):
         or p.get("sonderstatus") == "UMNR"
     ):
         return None
+    goals = summary(store, role, p, changes)
+    if number == "context":
+        case = case_key(role, p)
+        prior = store.read(case)
+        row = record(p["id"])
+        return {
+            "state": "context",
+            "goals": goals,
+            "question": prior.get("question", "") if not row else "",
+            "held": bool(row and row[3] != "rejected"),
+        }
+    if number in ("callback", "callback_status"):
+        return await callback_offer(
+            api, p, goals, language, operation, number == "callback_status"
+        )
     row = record(p["id"])
     if row:
         return reconcile(p, row)
@@ -120,6 +214,11 @@ async def prepare(api, role, number, language, operation):
         return None
     proposal = api._pending[1]
     f = proposal.flight
+    day = goals.get("day", "either")
+    if day != "either" and (api._departure(f).date() - api._day(None)).days != int(
+        day == "tomorrow"
+    ):
+        return {"state": "conflict"}
     if (
         not re.fullmatch(r"SPR ?[0-9]{1,5}", f["flugNr"])
         or f["flugNr"].replace(" ", "") != number
@@ -138,6 +237,13 @@ async def prepare(api, role, number, language, operation):
 
 def create():
     offers = {}
+    if not DB.is_file():
+        raise RuntimeError("Missing rebooking ledger")
+    record("")
+    with closing(sqlite3.connect(DB)) as db:
+        db.execute("""CREATE TABLE IF NOT EXISTS callbacks(
+        id TEXT PRIMARY KEY, passenger TEXT UNIQUE NOT NULL, state TEXT NOT NULL, reference TEXT)""")
+    store = Summaries(DB.with_name("case-summaries.sqlite"))
 
     async def handle(req):
         data = await req.json()
@@ -151,14 +257,32 @@ def create():
                 return {"state": "invalid"}
             api, session, lang = item
             async with aclosing(api):
-                if (
-                    session != data["session"]
-                    or lang != data["lang"]
-                    or not clear_consent(data["text"], "umbuchung")
-                ):
+                if session != data["session"] or lang != data["lang"]:
                     return {"state": "invalid"}
                 token, proposal = api._pending
+                if proposal.action == "umbuchung":
+                    key = api.summary_key
+                    prior = store.read(key)
+                    if prior.get("question") == proposal.flight["flugNr"].replace(
+                        " ", ""
+                    ):
+                        store.update(key, prior["revision"], question="")
+                if not clear_consent(data["text"], proposal.action):
+                    return {"state": "invalid"}
                 op = data["operation"]
+
+                callback = proposal.action == "rueckruf"
+                save = save_callback if callback else outcome
+
+                def reserve_once():
+                    if not callback:
+                        return reserve(op, api._person, proposal.flight)
+                    with closing(sqlite3.connect(DB, timeout=0)) as db, db:
+                        db.execute(
+                            "INSERT INTO callbacks VALUES(?,?,'unknown',NULL)",
+                            (op, api._person["id"]),
+                        )
+                    return True
 
                 def submit():
                     transport = req.transport
@@ -166,11 +290,25 @@ def create():
                         transport is not None
                         and not transport.is_closing()
                         and api._active()
-                        and reserve(op, api._person, proposal.flight)
+                        and reserve_once()
                     )
 
-                api.on_pending = lambda reference: outcome(op, "pending", reference)
+                api.on_pending = lambda reference: save(op, "pending", reference)
                 result = await api.bestaetigen(token, True, still_confirmed=submit)
+                if callback:
+                    if result["status"] == "erfolg":
+                        return save_callback(
+                            op, "requested", result["beleg"]["rueckrufId"]
+                        )
+                    if result.get("http_status"):
+                        return save_callback(op, "rejected")
+                    if result.get("in_bearbeitung"):
+                        return save_callback(op, "pending")
+                    return {
+                        "state": "callback_unknown"
+                        if result["status"] == "unklar"
+                        else "callback_invalid"
+                    }
                 if result["status"] == "erfolg":
                     return outcome(
                         op, "confirmed", result["beleg"].get("vorgangId")
@@ -185,14 +323,29 @@ def create():
         if len(offers) >= 32 or data["lang"] not in ("de", "en"):
             return {"state": "invalid"}
         role = next((r for r in ROLES if r.subject == data["role"]), None)
-        if not role or not re.fullmatch(r"(?:SPR\d{1,5})?", data["number"]):
+        if not role or not re.fullmatch(
+            r"(?:SPR\d{1,5}|callback|callback_status|context)?", data["number"]
+        ):
             return {"state": "invalid"}
         api = Booking._local("/connector/partner.sock", True)
         op = uuid4().hex
         try:
-            result = await prepare(api, role, data["number"], data["lang"], op)
+            result = await prepare(
+                api,
+                role,
+                data["number"],
+                data["lang"],
+                op,
+                store,
+                data.get("changes", {}),
+            )
             if result and result["state"] == "offer":
                 api.deadline = time.monotonic() + 35
+                if data["number"].startswith("SPR"):
+                    key = api.summary_key = case_key(role, api._person)
+                    store.update(
+                        key, store.read(key)["revision"], question=data["number"]
+                    )
                 offers[op] = (api, data["session"], data["lang"])
             return result or {"state": "invalid"}
         finally:
@@ -220,6 +373,7 @@ def create():
     app.router.add_post("/answer", request)
 
     async def cleanup(app):
+        store.db.close()
         for api, _, _ in offers.values():
             await api.aclose()
 
@@ -266,6 +420,30 @@ def describe(reply, lang):
             tr("Confirmed rebooking", "Umbuchung bestätigt") + " · " + reply["number"]
         )
     return {
+        "conflict": tr(
+            "This flight conflicts with your preferred day. Say ‘either day’ to change the search.",
+            "Dieser Flug passt nicht zum gewünschten Tag. Mit „beide Tage“ die Suche ändern.",
+        ),
+        "callback_absent": tr(
+            "No callback request on file.", "Keine Rückrufanfrage vorhanden."
+        ),
+        "callback_requested": tr(
+            "Fictional callback requested. No time assigned. No real call will be made.",
+            "Fiktiver Rückruf angefragt. Kein Termin zugewiesen. Es erfolgt kein echter Anruf.",
+        ),
+        "callback_pending": tr(
+            "Callback pending. No time assigned. Do not resubmit.",
+            "Rückruf in Bearbeitung. Kein Termin zugewiesen. Nicht erneut anfordern.",
+        ),
+        "callback_unknown": tr(
+            "Callback unconfirmed. Ask staff to check it. Do not resubmit.",
+            "Rückruf ungeklärt. Vom Service prüfen lassen. Nicht erneut anfordern.",
+        ),
+        "callback_invalid": tr("No callback submitted.", "Kein Rückruf angefordert."),
+        "callback_rejected": tr(
+            "Callback declined. Contact the service desk.",
+            "Rückruf abgelehnt. Bitte den Service kontaktieren.",
+        ),
         "absent": tr(
             "No submission is recorded for this passenger here.",
             "Hier wurde für diesen Passagier keine Umbuchung eingereicht.",
@@ -295,4 +473,4 @@ if __name__ == "__main__":
     if not DB.is_file():
         raise SystemExit("Missing rebooking ledger")
     record("")
-    web.run_app(create(), path=SOCKET, access_log=None, print=None)
+    web.run_app(create(), path=SOCKET, access_log=None, print=None, handler_cancellation=True)

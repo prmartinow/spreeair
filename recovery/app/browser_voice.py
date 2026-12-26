@@ -43,11 +43,22 @@ class VoiceOffer:
 
     async def turn(self, data):
         if (
-            self.busy
-            or not self.valid()
+            not self.valid()
             or data.pop("sids", None) != self.sids
             or data.pop("lang", None) != self.lang
         ):
+            raise web.HTTPForbidden()
+        if set(data) == {"signal"} and data["signal"] in (
+            "quiet",
+            "resume",
+            "interrupt",
+        ):
+            if data["signal"] == "interrupt":
+                self.playout.clear()
+                self.ready = self.pending = None
+            await self.ws.send_json(data)
+            return {"received": True}
+        if self.busy:
             raise web.HTTPForbidden()
         self.busy = asyncio.current_task()
         try:
@@ -58,7 +69,11 @@ class VoiceOffer:
             ):
                 marker = self.playout.begin()
                 await self.ws.send_json({"played": marker})
-                if await self.playout.finish(marker, timeout=2) and self.valid():
+                if (
+                    await self.playout.finish(marker, timeout=2)
+                    and self.valid()
+                    and self.pending
+                ):
                     self.ready = self.pending
                     self.pending = None
                     return {"rendered": True}
@@ -77,13 +92,15 @@ class VoiceOffer:
                 and data["answer"] == ready["id"]
             ):
                 args = {"operation": ready["operation"], "text": data["text"]}
-            elif set(data) == {"role", "number"}:
+            elif set(data) in ({"role", "number"}, {"role", "number", "changes"}):
                 args = data
             else:
                 raise web.HTTPForbidden()
             result = await rebooking.ask(self.session, self.lang, **args)
             if not self.valid():
                 raise web.HTTPForbidden()
+            if args.get("number") == "context":
+                return result
             if result["state"] == "offer":
                 self.pending = {
                     "id": secrets.token_hex(16),

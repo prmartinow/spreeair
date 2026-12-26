@@ -176,7 +176,12 @@ class PreviewAgent(ReadOnlyAgent):
             "Use only tool results. Explain connection risks and recommend the best option briefly. "
             "Answer baggage separately."
             + (
-                " For a fictional change ask the caller to say Rebook SPR and the replacement number "
+                " Call booking_options for a specialist, a callback request, callback status, resuming a case, "
+                "a booking status or a day preference. For a handoff ask the caller to say Callback or Rückruf. "
+                "Never collect contact details, promise a time or claim a live transfer. Only fictional callbacks. "
+                "If interrupted stop speaking, follow the correction, and obtain a fresh offer before a change. "
+                "Use the caller's language, short answers unless asked for detail, no recap after a pause. "
+                "For a fictional change ask the caller to say Rebook SPR and the replacement number "
                 "or Umbuchen auf SPR and the number. Call booking_options for each request and "
                 "again after every answer including yes or no. Read the returned question verbatim, "
                 "alone and in full. Only report confirmation if the tool returns a confirmed receipt. "
@@ -251,7 +256,9 @@ class NativeSession:
                 opal=opal,
                 observe=observe,
             )
-            self.session = AgentSession(llm=self.model)
+            self.session = AgentSession(
+                llm=self.model, user_away_timeout=10 if spoken else 15
+            )
             self.spoken = spoken
             if spoken:
                 self.session.on("user_state_changed", self._speech)
@@ -281,6 +288,8 @@ class NativeSession:
     def _speech(self, ev):
         if self.valid() and ev.new_state == "speaking":
             self.emit("speech_start", None)
+        elif self.valid() and ev.new_state == "away":
+            self.emit("quiet", None)
 
     def _item(self, ev):
         if (

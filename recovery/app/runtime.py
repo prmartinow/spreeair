@@ -139,6 +139,20 @@ class Interaction:
                 language=lambda: self.lang,
             )
 
+            if rebooking_enabled():
+                from app import rebooking
+
+                async def context(role, changes):
+                    return await rebooking.ask(
+                        self.call.thread,
+                        self.lang,
+                        role=role,
+                        number="context",
+                        changes=changes,
+                    )
+
+                self.desk.context = context
+
     def check(self):
         if self.closed or time.monotonic() >= self.expires:
             raise Denied()
@@ -485,11 +499,9 @@ class Interaction:
         if self.change and not self.change.done():
             self.change.cancel()
         number = selection(text) if rebooking_enabled() else None
-        status = rebooking_enabled() and text.strip().casefold() in (
-            "status",
-            "booking status",
-            "buchungsstatus",
-        )
+        from domains.spreeair.assistance import service_request
+
+        action = service_request(text) if rebooking_enabled() else None
         if number and desk.record:
             # This is a requested replacement, never evidence of the original flight.
             desk.revision += 1
@@ -503,11 +515,15 @@ class Interaction:
         async def answer():
             if not valid():
                 return
-            if not desk.claim or not desk.record or not (decision or number or status):
+            if not desk.claim or not desk.record or not (decision or number or action):
                 await self.say(await desk.options(), guard=valid)
                 return
-            if number or status:
-                args = {"role": desk.record.subject, "number": number or ""}
+            if number or action:
+                args = {
+                    "role": desk.record.subject,
+                    "number": number or ("" if action == "status" else action),
+                    "changes": dict(desk.changes),
+                }
             elif decision[1:] == (lang, seen) and seen == self.sequence - 1:
                 args = {"operation": decision[0], "text": text}
             else:
