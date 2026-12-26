@@ -312,7 +312,7 @@ class BrowserVoice:
             .replace("./assets/", "/spreeair/assets/")
             .replace("<!-- voice -->", desk)
             .replace(
-                '<html lang="de">',
+                '<html lang="en">',
                 f'<html lang="{lang}" data-demo="chat" data-language="{lang}" data-adviser="{model}" data-advisers="{models}" data-nonce="{nonce}" data-competition="{int(competition_enabled())}" data-rebook="{int(rebooking_enabled())}" data-spoken="{int(self.spoken)}" data-profile="{self.profile}" data-page="{page}" data-generation="{call.generation}">',
             )
         )

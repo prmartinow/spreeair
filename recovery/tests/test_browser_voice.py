@@ -15,7 +15,7 @@ from app.server import build
 
 
 @asynccontextmanager
-async def mock(root, *, duration=1, profile="mock", observer=None):
+async def mock(root, *, duration=1, profile="mock", observer=None, ready_delay=0):
     seen = []
 
     async def handle(req):
@@ -27,6 +27,14 @@ async def mock(root, *, duration=1, profile="mock", observer=None):
         assert msg["profile"] == profile and msg["consent"] is True
         events = []
         seen.append(events)
+        if ready_delay:
+            # No microphone frames are allowed while the issuer is starting.
+            try:
+                await asyncio.wait_for(ws.receive(), timeout=ready_delay)
+            except TimeoutError:
+                pass
+            else:
+                raise AssertionError("media before issuer readiness")
         await ws.send_json(
             {
                 "phase": "ready",

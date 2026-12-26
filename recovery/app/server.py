@@ -402,7 +402,7 @@ def build(root, password, *, native_factory=None, demo=False, browser_voice=None
             )
             return web.Response(
                 text=html.replace(
-                    '<html lang="de">', '<html lang="de" data-demo="chat">'
+                    '<html lang="en">', '<html lang="en" data-demo="chat">'
                 ),
                 content_type="text/html",
             )

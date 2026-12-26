@@ -29,7 +29,8 @@ const assert=require("node:assert/strict");
     assert.equal(await main.evaluate(()=>document.featurePolicy.allowsFeature("microphone")),false);
     await main.fill("#code",process.env.REHEARSAL_PASSWORD);
     await main.click("#login button");
-    await main.selectOption("#language","en");
+    assert.equal(await main.inputValue("#language"),"en");
+    assert.equal(await main.textContent('[data-panel="directory"]'),"Passengers");
     if(process.env.SPREEAIR_VOICE_REBOOK==="1"){
       await main.waitForSelector("#adviser");
       assert.equal(await main.inputValue("#adviser"),"");
@@ -53,7 +54,18 @@ const assert=require("node:assert/strict");
     }else assert.match(await voice.textContent("#prompt"),/Hamburg.*luggage/);
     await voice.check("#agree");
     await voice.click("#talk");
+    await voice.waitForFunction(()=>document.querySelector("#status").textContent==="Connecting…");
+    assert.equal(await voice.evaluate(()=>mic.getAudioTracks()[0].enabled),false);
     await voice.waitForFunction(()=>played>3);
+    assert.equal(await voice.textContent("#status"),"Speak now");
+    assert.equal(await voice.evaluate(()=>mic.getAudioTracks()[0].enabled),true);
+    if(spoken){
+      await voice.waitForSelector("#transcript .entry[data-kind=assistant]");
+      assert.deepEqual(await voice.locator("#transcript .entry").evaluateAll(items=>
+        items.map(item=>[item.dataset.kind,item.querySelector("p").textContent])),
+        [["caller","<b>fictional caller</b>"],["assistant","I can check your fictional trip."]]);
+      assert.equal(await voice.locator("#transcript b").count(),0);
+    }
     assert.equal(await voice.locator("#countdown,#remaining").count(),0);
     await voice.waitForFunction(()=>/^0:0[1-5]$/.test(document.querySelector("#timer").textContent));
     if(spoken){
@@ -66,8 +78,16 @@ const assert=require("node:assert/strict");
       assert.match(await voice.textContent("#state"),/SPR 23.*11:00/);
     }
     await voice.click('[data-panel="directory"]');
+    await voice.waitForSelector("#rows tr");
+    if(spoken){
+      assert.equal(await voice.locator("#rows tr").count(),5);
+      assert.equal(await voice.locator("#rows button").count(),1);
+      await voice.fill("#search","2001");
+      assert.equal(await voice.locator("#rows tr").count(),1);
+      assert.match(await voice.textContent("#rows"),/2001Not providedHannover/);
+    }
     await voice.fill("#search",spoken?"Hoffmann":"Winter");
-    await voice.locator("#rows button").first().click();
+    if(spoken)await voice.locator("#rows button").first().click();
     if(spoken)assert.match(await voice.textContent("#rows"),/Callback requested/);
     assert.match(await voice.textContent("#rows"),spoken?/Hannover/:/Bremen.*Kiel|Bremen.*SP102/);
     if(spoken)assert.match(await voice.textContent("#rows"),/Callback pending/);
@@ -95,6 +115,7 @@ const assert=require("node:assert/strict");
     console.log("Total frames and audible frames",counts);
     assert(counts.framesPlayed>=duration*50-50 && counts.played>3);
     assert(await voice.isHidden("#stop"));
+    assert.equal(await voice.textContent("#transcript"),"");
     assert.equal(await voice.textContent("#events"),"");
     assert.equal(await voice.textContent("#goals"),"");
     assert.deepEqual(await voice.evaluate(()=>[captured,upgrades]),[1,1]);

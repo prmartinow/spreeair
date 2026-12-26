@@ -3,9 +3,10 @@
   const picker = document.getElementById("language");
   const key = "spreeair.live.language";
   // A fresh visit starts in English. Only an explicit German choice is restored.
+  const perSession = picker.hasAttribute("data-session-language");
   let saved = "";
   try {
-    saved = localStorage.getItem(key);
+    saved = perSession ? document.documentElement.dataset.language : localStorage.getItem(key);
   } catch { /* Storage may be disabled. Switching still works on this page. */ }
   picker.value = saved === "de" ? "de" : "en";
 
@@ -35,7 +36,7 @@
 
   picker.addEventListener("change", () => {
     render();
-    try { localStorage.setItem(key, picker.value); } catch { /* Optional preference. */ }
+    try { if (!perSession) localStorage.setItem(key, picker.value); } catch { /* Optional preference. */ }
   });
   render();
 })();

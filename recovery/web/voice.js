@@ -22,6 +22,10 @@ function booking(data){
   if(msg.event && typeof msg.value==="string"){
     if(msg.event==="audio"){
       if(msg.value==="speech")callerEnded=null;
+      if(["speech","caller_end","speaking","listening"].includes(msg.value)){
+        $("status").textContent=msg.value==="speaking"?tr("Opal speaking","Opal spricht"):
+          msg.value==="caller_end"?tr("Checking…","Prüfe…"):tr("Listening","Ich höre zu");
+      }
       if(msg.value==="caller_end")callerEnded=performance.now();
     }
     log(msg.event,msg.value);
@@ -81,7 +85,7 @@ $("voiceMute").onclick=controller.mute;
 $("terms").textContent=(preview?
   tr("Use fictional details only. The call ends when credit or access runs out. ","Nur fiktive Angaben. Das Gespräch endet, wenn das Guthaben aufgebraucht ist oder der Zugang abläuft. "):
   tr("Up to 10 seconds. Fictional details only. ","Maximal 10 Sekunden. Nur fiktive Angaben. "))+
-  (spoken?tr("After 10 seconds of inactivity, the call disconnects. Spoken confirmation changes the test booking or requests a fictional callback. Case preferences survive logout. Live captions appear in Developer during this call. ","Nach 10 Sekunden Inaktivität endet die Verbindung. Eine mündliche Bestätigung ändert die Testbuchung oder fordert einen fiktiven Rückruf an. Fallwünsche bleiben nach der Abmeldung gespeichert. Live-Text steht während des Anrufs unter Entwickler. "):tr("No bookings. ","Keine Buchungen. "))+
+  (spoken?tr("After 10 seconds of inactivity, the call disconnects. Spoken confirmation changes the test booking or requests a fictional callback. Case preferences survive logout. Live captions appear in Conversation and Developer during this call. ","Nach 10 Sekunden Inaktivität endet die Verbindung. Eine mündliche Bestätigung ändert die Testbuchung oder fordert einen fiktiven Rückruf an. Fallwünsche bleiben nach der Abmeldung gespeichert. Live-Text steht während des Anrufs im Gesprächsverlauf und unter Entwickler. "):tr("No bookings. ","Keine Buchungen. "))+
   (preview?tr("Deepslate records and stores Opal preview sessions for evaluation and training.","Deepslate zeichnet Opal-Vorschaugespräche zur Auswertung und zum Training auf und speichert sie."):
   tr("Simulated Opal audio. No external provider.","Simulierte Opal-Antwort. Kein externer Dienst."));
 $("accept").textContent=preview?tr("I agree to microphone use and recording for these purposes.","Ich stimme der Mikrofonnutzung und der Aufzeichnung für diese Zwecke zu."):
@@ -129,7 +133,9 @@ talk.onclick=async()=>{
     const mic=stream.getAudioTracks()[0];
     mic.enabled=false;
     mic.onended=()=>end(finished);
-    state.textContent=tr("Connecting…","Verbinde…");
+    $("status").textContent=tr("Connecting…","Verbinde…");
+    $("hint").textContent=tr("Wait for “Speak now” before talking.","Warte auf „Sprich jetzt“.");
+    state.textContent=tr("Microphone muted until connected.","Mikrofon bis zur Verbindung stummgeschaltet.");
     capture=new AudioWorkletNode(audio,"spreeair-capture");
     const source=audio.createMediaStreamSource(stream);
     timer=setTimeout(()=>end(failed),22000);
@@ -172,9 +178,10 @@ talk.onclick=async()=>{
         };
         update();
         tick=setInterval(update,200);
-        state.textContent=tr("Connected. Speak now.","Verbunden. Sprich jetzt.");
         mic.enabled=true;
         source.connect(capture).connect(audio.destination);
+        $("status").textContent=tr("Speak now","Sprich jetzt");
+        state.textContent=tr("Audio connected.","Audio verbunden.");
         return;
       }
       if(spoken&&typeof data==="string"){booking(data);return}

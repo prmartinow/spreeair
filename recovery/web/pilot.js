@@ -22,7 +22,7 @@ function guideBooking(){
   copy("#privacy","Use a test passenger. Try “tomorrow only”, “either day” or “callback in the afternoon”. Use the offered number in “Rebook SPR 23”. Confirm only after the full question. Ask for “Status” or “Callback status” to check the result. Fictional case preferences persist after logout. No real callbacks.","Nutze eine Testrolle. Probiere „nur morgen“, „beide Tage“ oder „Rückruf am Nachmittag“. Nenne die angebotene Nummer wie in „Umbuchen SPR 23“. Bestätige erst nach der vollständigen Frage. Prüfe „Status“ oder „Rückrufstatus“. Fiktive Fallwünsche bleiben nach Abmeldung gespeichert. Keine echten Anrufe.");
   copy("footer div","Competition API · Test bookings","Wettbewerbs-API · Testbuchungen");
 }
-let page="", generation=0, current=null, directory=[], index=0, panel="hotline";
+let page="", generation=0, current=null, directory=[], panel="hotline";
 const opened = new Set(), scroll = new Map();
 const wave=$("wave"),pen=wave.getContext("2d");
 const labels={
@@ -130,56 +130,62 @@ $("login").onsubmit=async e=>{
   button.disabled=false;
 };
 async function refresh(){
-  directory=await request("directory");
+  const expected=page;
+  const result=await request("directory");
+  if(!expected||expected!==page)return;
+  directory=result;
   renderTable();
 }
 function renderTable(){
-  const q=$("search").value.toLowerCase(),sort=$("sort").value;
-  const list=directory.filter(r=>[r.name,r.city,r.flight,r.destination,r.status].join(" ").toLowerCase().includes(q))
-    .sort((a,b)=>a[sort].localeCompare(b[sort]));
-  const pages=Math.max(1,Math.ceil(list.length/3));
-  index=Math.min(index,pages-1);
-  $("prev").disabled=!index; $("next").disabled=index+1>=pages;
-  $("page").textContent=(index+1)+" / "+pages;
-  $("rows").replaceChildren();
-  for(const r of list.slice(index*3,index*3+3)){
-    const row=node("tr",""),cell=node("td",""),toggle=node("button",r.name);
-    toggle.setAttribute("aria-expanded",opened.has(r.flight));
-    toggle.onclick=()=>{opened.has(r.flight)?opened.delete(r.flight):opened.add(r.flight);renderTable()};
-    cell.append(toggle);
-    if(r.history.length){
-      const last=new Date(r.history.at(-1).at*1000);
-      cell.append(node("small",tr("Latest","Zuletzt")+" · "+last.toLocaleTimeString(document.documentElement.lang)));
+  const q=$("search").value.trim().toLowerCase(),sort=$("sort").value;
+  const list=directory.filter(r=>[r.name,r.year,r.birthplace,r.city,r.flight,r.destination,label(r.status)]
+    .join(" ").toLowerCase().includes(q)).sort((a,b)=>a[sort].localeCompare(b[sort]));
+  $("count").textContent=tr("Passengers","Passagiere")+" · "+list.length+" / "+directory.length;
+  const rows=document.createDocumentFragment();
+  const columns=document.querySelectorAll("#directory th");
+  for(const [position,r] of list.entries()){
+    const row=node("tr",""),cell=node("td","");
+    const key=JSON.stringify([r.name,r.year,r.city,r.flight]);
+    const note=competition&&r.status==="exercise"&&caseNote.startsWith(r.flight+" · ")?caseNote:"";
+    const expandable=r.history.length||r.callback||note;
+    const expanded=expandable&&opened.has(key);
+    if(expandable){
+      const toggle=node("button",r.name);
+      toggle.setAttribute("aria-expanded",String(expanded));
+      toggle.onclick=()=>{
+        if(expanded)opened.delete(key);else opened.add(key);
+        renderTable();
+        $("rows").querySelectorAll("tr:not(.history)")[position].querySelector("button").focus({preventScroll:true});
+      };
+      cell.append(toggle);
+    }else cell.textContent=r.name;
+    if(r.unavailable)cell.append(node("small",tr("History unavailable","Verlauf nicht verfügbar")));
+    row.append(cell);
+    for(const value of [r.year,r.birthplace||tr("Not provided","Keine Angabe"),r.city,
+      r.flight+" · BER → "+r.destination,label(r.status)]){
+      const td=node("td",value);
+      td.dataset.label=columns[row.cells.length].textContent;
+      row.append(td);
     }
-    row.append(cell,node("td",r.flight+" · BER → "+r.destination),node("td",label(r.status)));
-    $("rows").append(row);
-    if(!opened.has(r.flight))continue;
-    const sub=node("tr",""),details=node("td","");details.colSpan=3;
-    if(competition){
-      details.append(node("strong",tr("Test activity","Testverlauf")));
-      if(r.unavailable)details.append(node("p",tr("History unavailable","Verlauf nicht verfügbar")));
-      else if(!r.history.length)details.append(node("p",tr("No recent requests","Keine neuen Anfragen")));
-      for(const h of r.history)details.append(node("p",new Date(h.at*1000).toLocaleString(document.documentElement.lang)+" · "+label(h.change)));
-      if(caseNote.startsWith(r.flight+" · "))details.append(node("p",label("case")+" · "+caseNote));
-      details.append(node("strong",r.year+" · "+r.city),node("p",tr("Use these fictional details in chat or voice to check current flights.","Nenne diese fiktiven Daten im Chat oder am Telefon für aktuelle Flugauskünfte.")));
-    }else{
-      details.append(node("strong",tr("Birth year and home city","Geburtsjahr und Wohnort")+" · "+r.year+" · "+r.city),
-        node("p",r.status==="stranded"?tr("Try asking about alternatives or a second bag.","Frage nach Alternativen oder einem zweiten Koffer."):tr("Ask about the outcome of the last request.","Frage nach dem Ergebnis der letzten Anfrage.")),
-        node("p",tr("Rehearsal history","Verlauf der Probe")+" · "+(r.history.length?"":tr("No entries","Keine Einträge"))));
-      details.append(node("p",tr("Source · simulated airline","Quelle · simulierte Fluggesellschaft")));
-      for(const h of r.history)details.append(node("p",new Date(h.at*1000).toLocaleString(document.documentElement.lang)+" · "+label(h.change)));
-      if(r.callback){
-        const when=r.callback_at?new Intl.DateTimeFormat(document.documentElement.lang,{
-          dateStyle:"medium",timeStyle:"short",hourCycle:"h23",timeZone:"Europe/Berlin"
-        }).format(new Date(r.callback_at))+" Europe/Berlin":"";
-        details.append(node("p",[tr("Callback","Rückruf"),label(r.callback),when].filter(Boolean).join(" · ")));
-      }
+    rows.append(row);
+    if(!expanded)continue;
+    const sub=node("tr",""),details=node("td","");
+    sub.className="history";
+    details.colSpan=columns.length;
+    if(r.history.length)details.append(node("strong",tr("Test activity","Testverlauf")));
+    for(const h of r.history)details.append(node("p",new Date(h.at*1000).toLocaleString(document.documentElement.lang)+" · "+label(h.change)));
+    if(note)details.append(node("p",label("case")+" · "+note));
+    if(r.callback){
+      const when=r.callback_at?new Intl.DateTimeFormat(document.documentElement.lang,{
+        dateStyle:"medium",timeStyle:"short",hourCycle:"h23",timeZone:"Europe/Berlin"
+      }).format(new Date(r.callback_at))+" Europe/Berlin":"";
+      details.append(node("p",[tr("Callback","Rückruf"),label(r.callback),when].filter(Boolean).join(" · ")));
     }
-    sub.append(details);$("rows").append(sub);
+    sub.append(details);rows.append(sub);
   }
+  $("rows").replaceChildren(rows);
 }
-$("search").oninput=$("sort").onchange=()=>{index=0;renderTable()};
-$("prev").onclick=()=>{index--;renderTable()};$("next").onclick=()=>{index++;renderTable()};
+$("search").oninput=$("sort").onchange=renderTable;
 function show(id){
   scroll.set(panel,window.scrollY);panel=id;
   for(const btn of document.querySelectorAll("[data-panel]")){
@@ -187,6 +193,7 @@ function show(id){
     btn.setAttribute("aria-pressed",btn.dataset.panel===id);
   }
   $("mini").hidden=!(current||desk?.started)||panel==="hotline";
+  if(id==="hotline"&&desk)$("transcript").scrollTop=$("transcript").scrollHeight;
   if(id==="directory")refresh().then(()=>window.scrollTo(0,scroll.get(id)||0)).catch(failure);
   window.scrollTo(0,scroll.get(id)||0);
 }
@@ -260,6 +267,19 @@ function renderBooking(info){
   show("bookResult",result&&label(result.kind)+" · "+label(result.state),
     result?.state==="confirmed"?"verified":result?.state==="pending"?"pending":"failed");
 }
+function appendTurn(kind,value){
+  if(!value.trim())return;
+  const stream=$("transcript");
+  const follow=stream.hidden||stream.scrollHeight-stream.scrollTop-stream.clientHeight<48;
+  const item=node("div","");
+  item.className="entry"+(kind==="caller"?" you":"");
+  item.dataset.kind=kind;
+  item.append(node("small",label(kind)),node("p",value));
+  stream.append(item);
+  $("empty").hidden=true;
+  stream.hidden=false;
+  if(follow&&panel==="hotline")stream.scrollTop=stream.scrollHeight;
+}
 function update(x,d){
   if(x!==current||x.ending)return;
   showAdvice(d.advice);
@@ -280,11 +300,7 @@ function update(x,d){
     if($("events").children.length>150)$("events").firstChild.remove();
     if(ev.kind==="receipt"&&panel==="directory")refresh().catch(failure);
     if(!["assistant","caller"].includes(ev.kind))continue;
-    const item=node("div",""); item.className="entry"+(ev.kind==="caller"?" you":"");
-    item.dataset.kind=ev.kind;
-    item.append(node("small",label(ev.kind)),node("p",ev.value));
-    $("transcript").append(item);$("empty").hidden=true;$("transcript").hidden=false;
-    if(panel==="hotline")$("transcript").scrollTop=$("transcript").scrollHeight;
+    appendTurn(ev.kind,ev.value);
   }
   x.delivery=d.delivery||null;
   filter();
@@ -375,7 +391,7 @@ function clearPage(){
   $("openVoice").hidden=true;
   $("openVoice").textContent=tr("Call Opal","Opal anrufen");
   advisers();
-  page="";generation=0;directory=[];index=0;opened.clear();scroll.clear();
+  page="";generation=0;directory=[];opened.clear();scroll.clear();
   $("rows").replaceChildren();$("search").value="";$("sort").value="name";
   reset();$("workspace").hidden=true;$("gate").hidden=false;
 }
@@ -533,6 +549,7 @@ async function openDesk(data){
     if(data.adviser)$("models").textContent+=" · "+data.adviser;
     function log(kind,value){
       if(page!==savedPage)return;
+      if(kind==="caller"||kind==="assistant")appendTurn(kind,value);
       if(kind==="advice")showAdvice(value);
       if((kind==="audio"&&value==="speech")||kind==="Opal"||kind==="offer")showAdvice("");
       if(kind==="case"){

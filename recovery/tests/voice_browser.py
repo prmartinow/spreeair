@@ -33,6 +33,7 @@ async def exercise_offer(ready, rendered, offered, audible):
 
         await ready.wait()
         await send(event="caller", value="<b>fictional caller</b>")
+        await send(event="assistant", value="I can check your fictional trip.")
         await send(event="goals", value="MUC · bags")
         await send(event="case", value="SPR81 · Callback pending")
         ctx = await send(role="role2", number="context")
@@ -118,6 +119,8 @@ async def run(root):
 
         async def ask(session, lang, **data):
             if data.get("number") == "history":
+                if data["role"] != "role5":
+                    return {"state": "history", "history": []}
                 return {
                     "state": "history",
                     "history": [{"at": 1798323663, "change": "callback_requested"}],
@@ -137,7 +140,7 @@ async def run(root):
             }
 
         rebooking.ask = ask
-    async with mock(root, duration=duration, profile="preview", observer=observer) as (
+    async with mock(root, duration=duration, profile="preview", observer=observer, ready_delay=0.4) as (
         voice,
         seen,
     ):
