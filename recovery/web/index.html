@@ -40,6 +40,7 @@
           <button data-panel="developer" data-en="Developer">Entwickler</button>
         </div>
         <div id="mini" hidden>
+          <time id="miniTime" hidden></time>
           <button id="miniMute" data-en="Mute">Stumm</button>
           <button id="miniEnd" data-en="End call">Auflegen</button>
         </div>
@@ -66,7 +67,7 @@
         <h1 data-en="Rebooking hotline">Umbuchungs-Hotline</h1>
         <p id="welcome" hidden data-en="I’m SpreeAir’s AI assistant. You can speak or type in English or German.">Ich bin die KI-Assistenz von SpreeAir. Du kannst auf Deutsch oder Englisch sprechen oder schreiben.</p>
       </div>
-      <span class="demo" data-en="Offline · Fictional bookings">Offline · Fiktive Buchungen</span>
+      <span id="badge" class="demo" data-en="Offline · Fictional bookings">Offline · Fiktive Buchungen</span>
     </div>
     <div class="desk">
       <section class="phone" aria-label="Anruf" data-aria="Hotline">
@@ -79,7 +80,8 @@
         </div>
         <div class="panel">
           <div id="fault" role="alert"></div>
-          <button type="button" id="openVoice" hidden data-en="Call Opal · opens in a new tab">Opal anrufen · öffnet einen neuen Tab</button>
+          <button type="button" id="openVoice" hidden data-en="Call Opal">Opal anrufen</button>
+          <!-- voice -->
           <form id="setup">
             <p id="privacy" data-en="Private offline rehearsal. Use fictional details only. Type your lines to simulate recognition. Calls use local audio. No real bookings or recordings.">Private Offline-Probe. Nur erfundene Daten nutzen. Tippe deine Beiträge ein. Anrufe nutzen lokales Audio. Keine echte Buchung oder Aufnahme.</p>
             <label><input id="consent" type="checkbox" required autocomplete="off" aria-describedby="privacy"><span data-en="I agree to local processing for this rehearsal.">Ich stimme der lokalen Verarbeitung zu.</span></label>
@@ -135,7 +137,7 @@
         </form>
       </section>
     </div>
-    <footer><span>SpreeAir &nbsp; / &nbsp; BER</span><div data-en="AI assistant · Offline">KI-Assistenz · Offline</div></footer>
+    <footer><span>SpreeAir &nbsp; / &nbsp; BER</span><div id="source" data-en="AI assistant · Offline">KI-Assistenz · Offline</div></footer>
   </div></div></main>
 </body>
 </html>

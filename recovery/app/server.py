@@ -381,7 +381,7 @@ def build(root, password, *, native_factory=None, demo=False, browser_voice=None
             page = runtime.pages.key(data["page"])
             async with lock_for(page):
                 call = sandboxes[page][1].pages.get(page, int(data["generation"]))
-                response = browser_voice.issue(call, data["lang"])
+                response = browser_voice.issue(call, data["lang"], data["page"])
                 req[VOICE_PAGE] = True
                 return response
 

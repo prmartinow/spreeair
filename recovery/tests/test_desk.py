@@ -82,3 +82,12 @@ def test_superseded(monkeypatch):
             await d.options()
 
     asyncio.run(check())
+
+
+@pytest.mark.parametrize(
+    "year", ["nineteen ninety-one", "neunzehnhunderteinundneunzig", "1 9 9 1", "19 91"]
+)
+def test_year_as_spoken(year):
+    d = desk()
+    d.receive("caller", f"Alex Winter {year} Kiel, nach Berlin")
+    assert "SP102" in asyncio.run(d.options())

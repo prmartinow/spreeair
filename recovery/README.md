@@ -300,7 +300,7 @@ By default the app offers only synthetic chat. The dedicated deployment can set
 The web container needs no network egress, provider credentials or room signing key.
 Use the same passcode projection for either deployment.
 
-After login the caller opens a separate protected tab via a same-origin form POST
+After login the caller opens the voice desk in the same tab via a same-origin form POST
 to `/spreeair/voice/`. Preserve Origin and allow the upstream microphone policy only
 on the authenticated HTML response. Only the exact query-free
 `/spreeair/voice/audio` path may upgrade. Suppress request bodies, cookies and audio
@@ -334,3 +334,24 @@ Run `PYTHONPATH=.. python -m tests.voice_browser` inside the existing loopback-o
 user and network namespace with Chromium and OpenSSL. The test maps the demo
 name to loopback, uses a disposable certificate and checks synthetic audio against
 a Unix socket echo fixture. It does not exercise the cluster or provider.
+
+### Booking assistance during an Opal call
+
+Select Call Opal. Use the Passengers tab to choose a fictional role, then return
+to Customer Service to consent. Passengers and Developer share the call. Mute
+and End remain available in either view. Developer reports local PCM frame
+counts and connection events. Call audio is sent to Deepslate for the preview.
+Use fictional details only. Deepslate records sessions for evaluation and training.
+
+Ask for replacement flights as Alex Winter, born in 1991. Give Bremen or Kiel
+when asked. The worker uses only caller transcripts for the challenge. Browsing
+the directory cannot select a booking. The preview-only booking_options tool
+takes no model arguments. It compares simulated read-only inventory for one
+passenger per job, including a Hamburg connection and rail option. The worker
+cannot change reservations or access a real airline. End the call before
+switching identities. Scripted chat remains independent.
+
+Run tests/test_desk.py for dialogue cases, tests.voice_browser for same-tab
+navigation during audio and the isolated opal-preview worker check for both
+tool responses over the mock transport. These fixtures cannot establish live
+speech recognition or the model's choice of tools.

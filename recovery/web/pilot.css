@@ -50,15 +50,14 @@ html[data-demo="chat"] #start { display: none !important; }
 }
 #openVoice {background:var(--ink);color:white;border-radius:12px;padding:12px 18px;margin:12px auto}
 #openVoice[hidden] {display:none}
-.opal {margin:clamp(16px,10vh,100px) auto;width:min(94%,460px);background:white;padding:clamp(18px,5vw,36px);border:1px solid var(--edge);border-radius:24px;display:grid;gap:20px}
-.opal div,.opal label {display:flex;align-items:center;gap:10px}
-.opal div {font-size:20px;font-weight:800}
-.opal #profile {margin-left:auto;font-size:13px;border-radius:20px;padding:4px 10px;background:#ffe5d4}
-.opal h1 {font-size:clamp(26px,5vw,36px);letter-spacing:-.04em;line-height:1.12}
-.opal #prompt {font-size:18px;border-left:3px solid var(--accent);padding-left:14px}
+.opal {display:grid;gap:12px}
+.opal label {display:flex;align-items:center;gap:10px;font-weight:600;margin-top:16px}
 .opal #terms,.opal #state {font-size:14px;color:#425967}
 .opal input {flex-shrink:0;width:22px;height:22px;accent-color:var(--ink)}
-.opal button {padding:14px;border-radius:12px;background:var(--ink);color:white;font-size:16px}
+.opal button {padding:10px;border-radius:12px;background:var(--ink);color:white}
+.opal #backChat,.opal #voiceMute {background:#e8eff0;color:var(--ink)}
 .opal #stop {background:#9e331a}
-.opal [hidden] {display:none}
 .opal progress {accent-color:var(--accent);width:100%}
+#empty button {padding:10px 16px;margin-top:20px;border:1px solid var(--edge);border-radius:12px}
+#miniTime {font-variant-numeric:tabular-nums}
+#mini:has(#miniTime:not([hidden])) {position:fixed;bottom:15px;left:50%;transform:translateX(-50%);z-index:5;flex-wrap:nowrap;white-space:nowrap;background:white;border-radius:18px;padding:6px 8px 6px 16px;box-shadow:0 3px 25px #20304033}

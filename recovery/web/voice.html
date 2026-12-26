@@ -1,26 +1,15 @@
-<!doctype html>
-<html lang="de" data-nonce="@NONCE@" data-profile="@PROFILE@">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>SpreeAir · Opal</title>
-  <link rel="icon" href="../assets/mark.svg">
-  <link rel="stylesheet" href="../assets/style.css">
-  <link rel="stylesheet" href="../assets/pilot.css">
-  <script type="module" src="../assets/voice.js"></script>
-</head>
-<body>
-  <main class="opal">
-    <div><img width="40" height="40" alt="" src="../assets/mark.svg"> SpreeAir <span id="profile"></span></div>
-    <h1 id="title"></h1>
-    <p id="prompt"></p>
+<div class="opal" id="voiceDesk" hidden>
+  <div id="introVoice">
     <p id="terms"></p>
     <label><input id="agree" type="checkbox" autocomplete="off"><span id="accept"></span></label>
+  </div>
+  <p id="state" role="status"></p>
+  <progress id="remaining" max="@SECONDS@" value="@SECONDS@" hidden></progress>
+  <output id="countdown" aria-live="off" hidden></output>
+  <div class="controls">
     <button id="talk" disabled></button>
+    <button id="backChat"></button>
+    <button id="voiceMute" aria-pressed="false" hidden></button>
     <button id="stop" hidden></button>
-    <progress id="remaining" max="@SECONDS@" value="@SECONDS@" hidden></progress>
-    <output id="countdown" aria-live="off" hidden></output>
-    <p id="state" role="status"></p>
-  </main>
-</body>
-</html>
+  </div>
+</div>

@@ -52,23 +52,31 @@ class BrowserVoice:
         if self.current and self.current[0] == page:
             self.current[1].cancel()
 
-    def issue(self, call, lang):
+    def issue(self, call, lang, page):
         if (
             not self.available()
             or self.current
             or lang not in ("en", "de")
+            or not re.fullmatch(r"[a-zA-Z0-9_-]{43}", page)
             or call.thread
         ):
             raise Denied()
         token = secrets.token_urlsafe(32)
         nonce = secrets.token_hex(16)
         self.pending[call.page] = (token, nonce, call, lang, time.monotonic() + 90)
+        # Only the protected POST document is allowed to capture audio.
+        # Keep the existing tab-scoped session entirely in memory.
+        desk = HTML.read_text().replace("@SECONDS@", str(self.max_seconds))
         html = (
-            HTML.read_text()
-            .replace('lang="de"', f'lang="{lang}"')
-            .replace("@PROFILE@", self.profile)
-            .replace("@NONCE@", nonce)
-            .replace("@SECONDS@", str(self.max_seconds))
+            HTML.with_name("index.html")
+            .read_text()
+            .replace('<script defer src="./assets/livekit.js"></script>', "")
+            .replace("./assets/", "/spreeair/assets/")
+            .replace("<!-- voice -->", desk)
+            .replace(
+                '<html lang="de">',
+                f'<html lang="{lang}" data-demo="chat" data-language="{lang}" data-nonce="{nonce}" data-profile="{self.profile}" data-page="{page}" data-generation="{call.generation}">',
+            )
         )
         res = web.Response(text=html, content_type="text/html")
         res.set_cookie(

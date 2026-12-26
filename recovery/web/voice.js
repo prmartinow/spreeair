@@ -4,12 +4,21 @@ const profile=document.documentElement.dataset.profile;
 const preview=profile==="preview";
 const limit=preview?60:10;
 const agree=$("agree"), talk=$("talk"), stop=$("stop"), state=$("state"), meter=$("remaining");
-$("profile").textContent=preview?tr("Opal preview","Opal-Vorschau"):tr("Audio test","Audiotest");
-$("title").textContent=tr("Ask about your flight","Fragen zum Flug");
-$("prompt").textContent=preview?
-  tr("Ask for Berlin, then say “Actually, Hamburg. Will I make my 16:30 connection? And how much luggage can I bring?”",
-     "Frag nach Berlin, dann sag „Doch lieber Hamburg. Schaffe ich den Anschluss um 16:30 Uhr? Und wie viel Gepäck darf ich mitnehmen?“"):
-  tr("Try “How much luggage can I bring?”","Frag zum Beispiel „Wie viel Gepäck darf ich mitnehmen?“");
+export function mount(nonce,finish,log,draw){
+const controller={started:false,muted:false,stop:()=>end(finished),mute:()=>{
+  if(!deadline||ended)return;
+  controller.muted=!controller.muted;
+  stream.getAudioTracks()[0].enabled=!controller.muted;
+  $("voiceMute").setAttribute("aria-pressed",String(controller.muted));
+  $("miniMute").setAttribute("aria-pressed",String(controller.muted));
+  $("voiceMute").textContent=$("miniMute").textContent=controller.muted?tr("Unmute","Ton an"):tr("Mute","Stumm");
+  $("hint").textContent=controller.muted?tr("Muted","Stumm"):tr("Microphone on","Mikrofon an");
+  log("Microphone",controller.muted?"off":"on");
+}};
+let sent=0,received=0;
+$("backChat").textContent=tr("Back to chat","Zurück zum Chat");
+$("backChat").onclick=()=>end("");
+$("voiceMute").onclick=controller.mute;
 $("terms").textContent=tr(`Up to ${limit} seconds. Use fictional details only. No bookings. `,`Maximal ${limit} Sekunden. Nur erfundene Angaben. Keine Buchungen. `)+
   (preview?tr("Deepslate records and stores Opal preview sessions for evaluation and training.","Deepslate zeichnet Opal-Vorschaugespräche zur Auswertung und zum Training auf und speichert sie."):
   tr("Simulated Opal audio. No external provider.","Simulierte Opal-Antwort. Kein externer Dienst."));
@@ -17,33 +26,40 @@ $("accept").textContent=preview?tr("I agree to microphone use and recording for 
   tr("I agree to use the microphone for this test.","Ich stimme der Mikrofonnutzung für diesen Test zu.");
 talk.textContent=preview?tr("Call Opal","Opal anrufen"):tr("Test audio","Audio testen");
 stop.textContent=tr("End call","Auflegen");
-const failed=tr("Voice unavailable. Close this tab to return to chat.","Sprachtest nicht verfügbar. Schließe diesen Tab, um zum Chat zurückzukehren.");
-const finished=tr("Call ended. Close this tab to return to chat.","Gespräch beendet. Schließe diesen Tab, um zum Chat zurückzukehren.");
+const failed=tr("Voice unavailable.","Sprachtest nicht verfügbar.");
+const finished=tr("Call ended.","Gespräch beendet.");
 let audio, socket, stream, deadline, timer, tick, capture, ended=false, next=0;
 function end(reason){
   if(ended)return;
   ended=true;
   clearTimeout(timer);
+  clearTimeout(waitForConsent);
   clearInterval(tick);
   stream?.getTracks().forEach(t=>t.stop());
   capture?.port.close();
   socket?.close();
   audio?.close();
   stop.hidden=meter.hidden=$("countdown").hidden=true;
-  state.textContent=reason;
+  finish(reason);
 }
-window.addEventListener("pagehide",()=>end(finished));
+
+const waitForConsent=setTimeout(()=>end(tr("Call invitation expired. Select Call Opal to start again.","Anrufeinladung abgelaufen. Wähle erneut Opal anrufen.")),85000);
 stop.onclick=()=>end(finished);
 agree.onchange=()=>{talk.disabled=!agree.checked};
 talk.onclick=async()=>{
   if(ended||!agree.checked||agree.disabled)return;
   agree.disabled=talk.hidden=true;
+  controller.started=true;
+  $("introVoice").hidden=$("backChat").hidden=true;
+  $("miniMute").hidden=true;
   stop.hidden=false;
+  log("Opal",tr("Consent received","Zustimmung erhalten"));
+  draw();
   state.textContent=tr("Waiting for microphone permission…","Warte auf Mikrofonfreigabe…");
   try{
     audio=new AudioContext({sampleRate:24000});
     await audio.resume();
-    await audio.audioWorklet.addModule("../assets/pcm.js");
+    await audio.audioWorklet.addModule("/spreeair/assets/pcm.js");
     if(ended)return;
     stream=await navigator.mediaDevices.getUserMedia({video:false,audio:{channelCount:1,echoCancellation:true}});
     if(ended){stream.getTracks().forEach(t=>t.stop());return}
@@ -54,15 +70,17 @@ talk.onclick=async()=>{
     capture=new AudioWorkletNode(audio,"spreeair-capture");
     const source=audio.createMediaStreamSource(stream);
     timer=setTimeout(()=>end(failed),22000);
+    clearTimeout(waitForConsent);
     socket=new WebSocket("wss://"+location.host+"/spreeair/voice/audio");
     socket.binaryType="arraybuffer";
-    socket.onopen=()=>{if(!ended)socket.send("consent:"+profile+":"+document.documentElement.dataset.nonce)};
+    socket.onopen=()=>{if(!ended)socket.send("consent:"+profile+":"+nonce)};
     socket.onerror=()=>end(failed);
     socket.onclose=()=>end(deadline?finished:failed);
     capture.port.onmessage=e=>{
       if(ended)return;
       if(socket.readyState!==1||socket.bufferedAmount>9600||performance.now()>=deadline)return end(finished);
       socket.send(e.data);
+      sent++;
     };
     socket.onmessage=({data})=>{
       if(ended)return;
@@ -70,6 +88,14 @@ talk.onclick=async()=>{
         let ms;
         try{ms=JSON.parse(data).ready_ms}catch{return end(failed)}
         if(!Number.isInteger(ms)||ms<1||ms>limit*1000)return end(failed);
+        log("WSS",tr("Audio connected","Audio verbunden"));
+        $("voiceMute").hidden=$("miniMute").hidden=$("miniTime").hidden=false;
+        $("voiceMute").textContent=$("miniMute").textContent=tr("Mute","Stumm");
+        $("hint").textContent=tr("Microphone on","Mikrofon an");
+        controller.input=audio.createAnalyser();
+        source.connect(controller.input);
+        controller.output=audio.createAnalyser();
+        controller.output.connect(audio.destination);
         deadline=performance.now()+ms;
         clearTimeout(timer);
         timer=setTimeout(()=>end(finished),ms);
@@ -78,6 +104,8 @@ talk.onclick=async()=>{
         const update=()=>{
           meter.value=Math.max(0,(deadline-performance.now())/1000);
           const seconds=Math.ceil(meter.value);
+          $("metrics").textContent=tr("Audio frames","Audioframes")+" · ↑ "+sent+" · ↓ "+received;
+          $("miniTime").textContent=$("timer").textContent=Math.floor(seconds/60)+":"+String(seconds%60).padStart(2,"0");
           $("countdown").textContent=tr(`${seconds} s left`,`Noch ${seconds} s`);
         };
         update();
@@ -94,7 +122,8 @@ talk.onclick=async()=>{
       for(let i=0;i<480;i++)out[i]=samples[i]/32768;
       const frame=audio.createBufferSource();
       frame.buffer=buffer;
-      frame.connect(audio.destination);
+      frame.connect(controller.output);
+      if(++received===1)log("PCM",tr("First audio frame","Erster Audioframe"));
       next=Math.max(next,audio.currentTime);
       if(next-audio.currentTime>0.5)return end(failed);
       frame.start(next);
@@ -104,3 +133,5 @@ talk.onclick=async()=>{
     end(e.name==="NotAllowedError"?tr("Microphone blocked. No call started.","Mikrofon gesperrt. Kein Anruf gestartet."):failed);
   }
 };
+return controller;
+}

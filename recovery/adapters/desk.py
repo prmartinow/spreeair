@@ -10,6 +10,55 @@ from domains.spreeair import itinerary, service
 from domains.spreeair.cases import PEOPLE, Challenge
 from domains.spreeair.competition import Unavailable
 
+# Opal can transcribe a birth year as words or digits. Restrict word
+# normalization to the fictional directory's decades, including wrong years.
+EN_UNITS = [
+    "zero",
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
+    "seven",
+    "eight",
+    "nine",
+]
+DE_UNITS = [
+    "null",
+    "ein",
+    "zwei",
+    "drei",
+    "vier",
+    "fünf",
+    "sechs",
+    "sieben",
+    "acht",
+    "neun",
+]
+
+
+def normalize_year(text):
+    def english(match):
+        return "199" + str(EN_UNITS.index(match[1].casefold()))
+
+    def german(match):
+        return "199" + str(DE_UNITS.index(match[1].casefold()))
+
+    text = re.sub(
+        r"\bnineteen[ -]+ninety[ -]+(" + "|".join(EN_UNITS) + r")\b",
+        english,
+        text,
+        flags=re.IGNORECASE,
+    )
+    text = re.sub(
+        r"\bneunzehn\s*(?:hundert\s*)?(" + "|".join(DE_UNITS) + r")\s*und\s*neunzig\b",
+        german,
+        text,
+        flags=re.IGNORECASE,
+    )
+    return re.sub(r"\b1[ -]?9[ -]?9[ -]?(\d)\b", r"199\1", text)
+
 
 class VoiceDesk(PublicLookup):
     def __init__(self, current, *, language):
@@ -27,6 +76,7 @@ class VoiceDesk(PublicLookup):
         text = re.sub(
             r"\bs\s*p\s*[- ]?(\d{3,5})\b", r"SP\1", value, flags=re.IGNORECASE
         )
+        text = normalize_year(text)
         super().receive(kind, text)
         if "bags" not in service.intent(text) and re.search(
             r"\b(?:bags?|baggage|luggage|gepäck|koffer)\b", text, re.IGNORECASE

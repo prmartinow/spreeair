@@ -9,14 +9,15 @@ if(demo){
     element.dataset.enOriginal=de;
     element.textContent=tr(en,de);
   }
-  copy("#gate .eyebrow span","PRIVATE CHAT DEMO","PRIVATE CHAT-DEMO");
+  copy("#gate .eyebrow span","PRIVATE DEMO","PRIVATE DEMO");
   copy(".demo","Chat · Fictional bookings","Chat · Fiktive Buchungen");
   copy("footer div","Scripted chat · Demo","Skriptbasierter Chat · Demo");
-  copy("#welcome","Try the scripted rebooking assistant in English or German.","Teste die Umbuchung mit vorgegebenen Antworten auf Deutsch oder Englisch.");
+  copy("#welcome","Choose a fictional passenger and ask about your trip in English or German.","Wähle einen fiktiven Passagier und frage auf Deutsch oder Englisch nach deiner Reise.");
   copy("#status","Start a chat","Chat starten");
   copy("#privacy","Use only the fictional details under Passengers. Try “Berlin”, then “Actually Hamburg, and can I bring two bags?” This scripted demo makes no real bookings. Session data is temporary. End the session to clear your chat.","Nutze nur die fiktiven Angaben unter Passagiere. Probiere „Berlin“ und dann „Doch Hamburg, und darf ich zwei Gepäckstücke mitnehmen?“ Die Demo nutzt vorgegebene Antworten und bucht nichts. Die Daten sind temporär. Abmelden löscht den Chat.");
   copy("#setup label span","I agree to temporary processing for this demo.","Ich stimme der vorübergehenden Verarbeitung für diese Demo zu.");
 }
+let desk=null;
 let page="", generation=0, current=null, directory=[], index=0, panel="hotline";
 const opened = new Set(), scroll = new Map();
 const wave=$("wave"),pen=wave.getContext("2d");
@@ -43,7 +44,7 @@ function describe(box){
 function node(tag,text){const n=document.createElement(tag); n.textContent=text; return n}
 async function request(op, body={}) {
   const snapshot=page,gen=generation;
-  const response=await fetch("./api/"+op,{method:"POST",headers:{"Content-Type":"application/json","X-Page":page},
+  const response=await fetch((demo?"/spreeair/api/":"./api/")+op,{method:"POST",headers:{"Content-Type":"application/json","X-Page":page},
     body:JSON.stringify(op==="entry"?body:{...body,generation})});
   if(snapshot!==page||gen!==generation)throw Error("stale");
   if(!response.ok){
@@ -140,7 +141,7 @@ function show(id){
     $(btn.dataset.panel).hidden=btn.dataset.panel!==id;
     btn.setAttribute("aria-pressed",btn.dataset.panel===id);
   }
-  $("mini").hidden=!current||panel==="hotline";
+  $("mini").hidden=!(current||desk?.started)||panel==="hotline";
   if(id==="directory")refresh().then(()=>window.scrollTo(0,scroll.get(id)||0)).catch(failure);
   window.scrollTo(0,scroll.get(id)||0);
 }
@@ -258,7 +259,7 @@ async function watch(x){
 $("consent").onchange=()=>{$("chat").disabled=!$("consent").checked;$("start").disabled=demo||$("chat").disabled};
 $("setup").onsubmit=async e=>{
   e.preventDefault();
-  if(current||!$("consent").checked)return;
+  if(desk||current||!$("consent").checked)return;
   const chat=demo||e.submitter===$("chat");
   const x=current={chat,muted:false,paused:false,last:0,start:performance.now()};
   try{
@@ -287,6 +288,7 @@ $("resume").onclick=async()=>{
   catch(e){failure(e)}finally{x.resuming=false}
 };
 $("miniMute").onclick=$("mute").onclick=async()=>{
+  if(desk)return desk.mute();
   const x=current;if(!x?.room)return;
   await x.room.localParticipant.setMicrophoneEnabled(x.muted);
   x.muted=!x.muted;renderCall();
@@ -301,9 +303,10 @@ function reset(){
   renderCall();draw();
 }
 $("openVoice").onclick=()=>{
-  if(!demo||!page||current)return;
+  if(!demo||!page||current||desk)return;
+  $("openVoice").disabled=true;
   const form=document.createElement("form");
-  Object.assign(form,{action:"./voice/",method:"post",target:"_blank",rel:"noopener"});
+  Object.assign(form,{action:"/spreeair/voice/",method:"post"});
   for(const [name,value] of Object.entries({page,generation,lang:$("language").value})){
     const input=document.createElement("input");
     Object.assign(input,{type:"hidden",name,value});
@@ -312,6 +315,7 @@ $("openVoice").onclick=()=>{
   document.body.append(form); form.submit(); form.remove();
 };
 function clearPage(){
+  desk?.stop();
   $("openVoice").hidden=true;
   page="";generation=0;directory=[];index=0;opened.clear();scroll.clear();
   $("rows").replaceChildren();$("search").value="";$("sort").value="name";
@@ -322,8 +326,19 @@ async function end(){
   stopUpdates();
   try{const d=await request("end");generation=d.generation;reset()}catch{clearPage()}
 }
-$("miniEnd").onclick=$("hangup").onclick=end;
-$("logout").onclick=async()=>{stopUpdates();try{await request("logout")}finally{clearPage()}};
+$("miniEnd").onclick=$("hangup").onclick=()=>desk?desk.stop():end();
+$("logout").onclick=async()=>{
+  if($("logout").disabled)return;
+  $("logout").disabled=true;
+  desk?.stop();
+  stopUpdates();
+  try{await request("logout")}catch(e){failure(e)}
+  finally{
+    clearPage();
+    $("logout").disabled=false;
+    if(document.documentElement.dataset.profile)location.replace("/spreeair/");
+  }
+};
 window.addEventListener("pagehide",clearPage);
 $("language").addEventListener("change",()=>{
   renderTable();renderCall();renderBooking(current?.booking);
@@ -345,7 +360,7 @@ function draw(time = 0) {
   }
   pen.setTransform(scale, 0, 0, scale, 0, 0);
   pen.clearRect(0, 0, width, height);
-  const call = current?.paused ? null : current;
+  const call = desk?.started ? desk : current?.paused ? null : current;
   const mic = call?.muted ? 0 : volume(call?.input);
   const agent = volume(call?.output);
   // This is a decoded signal observation, never evidence of hearing a price.
@@ -377,3 +392,78 @@ function draw(time = 0) {
 }
 
 new ResizeObserver(() => { if (!current || current.paused) draw(); }).observe(wave);
+
+async function openDesk(data){
+  const nonce=data.nonce,lang=data.language;
+  page=data.page;
+  generation=Number(data.generation);
+  delete data.page;
+  delete data.nonce;
+  history.replaceState(null,"","/spreeair/");
+  $("language").value=lang;
+  $("language").dispatchEvent(new Event("change"));
+  $("gate").hidden=true;
+  $("workspace").hidden=false;
+  $("setup").hidden=true;
+  $("language").disabled=true;
+  show("hotline");
+  draw();
+  const savedPage=page;
+  const originals=new Map();
+  function replace(id,value){
+    const target=$(id);
+    originals.set(target,[...target.childNodes]);
+    target.replaceChildren(value);
+  }
+  function finish(reason){
+    if(desk)cancelAnimationFrame(desk.animation);
+    desk=null;
+    for(const [target,children] of originals)target.replaceChildren(...children);
+    $("voiceDesk").hidden=true;
+    $("miniTime").hidden=true;
+    $("miniMute").removeAttribute("aria-pressed");
+    $("openVoice").hidden=false;
+    $("language").disabled=false;
+    reset();
+    $("fault").textContent=reason;
+  }
+  try{
+    const {mount}=await import("./voice.js");
+    if(page!==savedPage)return;
+    const preview=data.profile==="preview";
+    $("voiceDesk").hidden=false;
+    replace("welcome",tr("Use the fictional passengers for this call. Switch tabs at any time.","Nutze die fiktiven Passagierdaten. Du kannst jederzeit die Ansicht wechseln."));
+    replace("status",preview?tr("Opal preview","Opal-Vorschau"):tr("Audio test","Audiotest"));
+    replace("hint",tr("Microphone off","Mikrofon aus"));
+    replace("heading",tr("Call guide","Gesprächshilfe"));
+    replace("badge",tr("Fictional bookings","Fiktive Buchungen"));
+    replace("source",preview?"LiveKit · Opal":"LiveKit · Mock");
+    const guide=document.createDocumentFragment();
+    const choose=node("button",tr("View passengers","Passagiere ansehen"));
+    choose.onclick=()=>show("directory");
+    const prompt=node("p",preview?
+      tr("“My flight was cancelled. I’m Alex Winter, born in 1991. I live in Bremen.”","„Mein Flug wurde gestrichen. Ich bin Alex Winter, geboren 1991, und wohne in Bremen.“"):
+      tr("“How much luggage can I bring?”","„Wie viel Gepäck darf ich mitnehmen?“"));
+    guide.append(node("span",tr("TRY SAYING","SO KANNST DU BEGINNEN")),prompt);
+    if(preview){
+      const follow=node("p",tr("“How can I make my 16:30 connection in Hamburg? What about my luggage?”","„Wie schaffe ich meinen Anschluss um 16:30 Uhr in Hamburg? Was ist mit meinem Gepäck?“"));
+      follow.id="prompt";
+      guide.append(follow,choose);
+    }
+    replace("empty",guide);
+    $("models").textContent=preview?"Opal v3 · LiveKit · PCM 24 kHz":"Mock · LiveKit · PCM 24 kHz";
+    const start=performance.now();
+    function log(kind,value){
+      const box=node("details","");
+      box.event={kind,value,ms:Math.round(performance.now()-start)};
+      box.append(node("summary",""),node("p",""));
+      describe(box);
+      $("events").append(box);
+      filter();
+    }
+    desk=mount(nonce,finish,log,draw);
+  }catch{
+    if(page===savedPage)finish(tr("Voice unavailable.","Sprache nicht verfügbar."));
+  }
+}
+if(demo&&document.documentElement.dataset.nonce)openDesk(document.documentElement.dataset);
