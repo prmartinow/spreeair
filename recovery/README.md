@@ -504,5 +504,5 @@ with high reasoning enforced by Omnigent on the existing subscription. No app AP
 Require verified service enforcement and caller isolation before enabling each route.
 The private POST /v1/chat/completions has a fixed instruction, structured user facts, no stream,
 no tools and max_tokens 96. Only an eligible exact label in one completed answer for the requested
-model is rendered, using local English or German wording. The 25-second adviser timeout never
+model is rendered, using local English or German wording. The 15-second adviser timeout never
 limits calls. Omit the setting and remove mounts to return to local checks. Leave prior holds intact.

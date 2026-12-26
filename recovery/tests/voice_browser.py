@@ -18,7 +18,7 @@ from app.server import build
 from tests.test_browser_voice import mock
 
 
-async def exercise_offer(ready, rendered):
+async def exercise_offer(ready, rendered, offered, audible):
     async with aiohttp.ClientSession(
         connector=aiohttp.UnixConnector(path=browser_voice.DESK)
     ) as client:
@@ -38,6 +38,9 @@ async def exercise_offer(ready, rendered):
         await send(role="role2", number="context")
         await rendered.wait()
         offer = await send(role="role2", number="SPR23")
+        # Model the worker finishing its readback only after audible offer frames.
+        offered.set()
+        await audible.wait()
         assert (await send(spoken=offer["id"]))["rendered"] is True
 
 
@@ -75,7 +78,15 @@ async def run(root):
     spoken = os.getenv("SPREEAIR_VOICE_REBOOK") == "1"
     ready, rendered = asyncio.Event(), asyncio.Event()
 
+    offered, audible = asyncio.Event(), asyncio.Event()
+    voiced = 0
+
     def observer(count):
+        nonlocal voiced
+        if offered.is_set() and seen[0][-1] > 300:
+            voiced += 1
+            if voiced >= 20:
+                audible.set()
         # Exercise the private offer socket after both former cutoffs.
         first = 4600 if duration > 90 else 5
         if count == first:
@@ -136,7 +147,8 @@ async def run(root):
             if spoken:
                 async with asyncio.timeout(duration + 9):
                     code, _ = await asyncio.gather(
-                        process.wait(), exercise_offer(ready, rendered)
+                        process.wait(),
+                        exercise_offer(ready, rendered, offered, audible),
                     )
                 assert code == 0
             else:

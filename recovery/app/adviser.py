@@ -112,10 +112,10 @@ async def choose(model, facts):
         "max_tokens": 96,
     }
     async with (
-        asyncio.timeout(25),
+        asyncio.timeout(15),
         httpx.AsyncClient(
             transport=httpx.AsyncHTTPTransport(uds=socket(model), retries=0),
-            timeout=25,
+            timeout=15,
             trust_env=False,
         ) as client,
         client.stream(
