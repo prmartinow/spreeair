@@ -1,14 +1,18 @@
 """A read-only fictional desk scoped to a single Opal preview job."""
 
+import fcntl
 import re
 import time
+from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
 from adapters.public import SUPERSEDED, PublicLookup
 from domains.spreeair import itinerary, service
-from domains.spreeair.cases import PEOPLE, Challenge
+from domains.spreeair.cases import PEOPLE, ROLES, Challenge, competition_enabled
 from domains.spreeair.competition import Unavailable
+
+CLAIMS = Path("/competition")
 
 # Opal can transcribe a birth year as words or digits. Restrict word
 # normalization to the fictional directory's decades, including wrong years.
@@ -63,20 +67,47 @@ def normalize_year(text):
 class VoiceDesk(PublicLookup):
     def __init__(self, current, *, language):
         super().__init__(current, language=language)
-        self.challenge = Challenge()
+        self.claim = None
+        self.competition = competition_enabled()
+        self.challenge = Challenge(ROLES if self.competition else PEOPLE)
         self.record = None
         self.closed = False
         self.revision = 0
         self.flight = None
         self.city = None
 
+    def acquire(self, role):
+        # Both pod mounts share these empty, read-only files. No persistent user data.
+        if self.claim is None:
+            try:
+                handle = (CLAIMS / role.subject).open("rb")
+                try:
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except OSError:
+                    handle.close()
+                    raise
+            except OSError as exc:
+                raise Unavailable() from exc
+            self.claim = handle
+
+    def release(self):
+        if self.claim:
+            self.claim.close()
+            self.claim = None
+        self.record = None
+        self.challenge.clear()
+        self.flight = self.city = None
+        self.revision += 1
+
     def receive(self, kind, value):
         if kind != "caller" or not self.current():
             return
         text = re.sub(
-            r"\bs\s*p\s*[- ]?(\d{3,5})\b", r"SP\1", value, flags=re.IGNORECASE
+            r"\bs\s*p\s*(r?)\s*[- ]?(\d{1,5})\b", r"SP\1\2", value, flags=re.IGNORECASE
         )
         text = normalize_year(text)
+        if self.competition:
+            text = re.sub(r"\bMueller\b", "Müller", text, flags=re.IGNORECASE)
         super().receive(kind, text)
         if "bags" not in service.intent(text) and re.search(
             r"\b(?:bags?|baggage|luggage|gepäck|koffer)\b", text, re.IGNORECASE
@@ -85,10 +116,9 @@ class VoiceDesk(PublicLookup):
         if self.closed:
             return
         self.revision += 1
-        # Destination words are not proof of residence. Berlin is only the
-        # home city of the unsupported minor fixture.
+        # Destination words are not proof of residence. Strip direction markers.
         facts = re.sub(
-            r"\b(?:to|nach|für|for|in Richtung)\s+Berlin\b",
+            r"\b(?:to|nach|für|for|in Richtung)\s+(?:Berlin|Leipzig|Hannover|Schwerin)\b",
             "",
             text,
             flags=re.IGNORECASE,
@@ -98,10 +128,10 @@ class VoiceDesk(PublicLookup):
         def mentions(v):
             return bool(re.search(r"\b" + re.escape(v.casefold()) + r"\b", words))
 
-        names = {r.name for r in PEOPLE if mentions(r.name)}
-        cities = {r.city for r in PEOPLE if mentions(r.city)}
+        names = {r.name for r in self.challenge.people if mentions(r.name)}
+        cities = {r.city for r in self.challenge.people if mentions(r.city)}
         years = set(re.findall(r"\b[12]\d{3}\b", words))
-        flights = {f.upper() for f in re.findall(r"\bsp\d{3,5}\b", words)}
+        flights = {f.upper() for f in re.findall(r"\bspr?\d{1,5}\b", words)}
         if self.record:
             p = self.record
             if (
@@ -119,7 +149,7 @@ class VoiceDesk(PublicLookup):
                 )
             ):
                 self.closed = True
-                self.record = None
+                self.release()
             return
         if names or not self.challenge.awaiting():
             self.flight = self.city = None
@@ -134,6 +164,17 @@ class VoiceDesk(PublicLookup):
         self.city = next(iter(cities), None)
         self.record = self.challenge.answer(
             " ".join([facts, self.city or "", self.flight or ""])
+        )
+
+    async def lookup(self, topic):
+        if not self.competition:
+            return await super().lookup(topic)
+        if not self.current():
+            return SUPERSEDED
+        return service.phrase(
+            self.language(),
+            "No verified public route or baggage information.",
+            "Keine geprüfte Strecken- oder Gepäckauskunft.",
         )
 
     async def options(self):
@@ -157,6 +198,11 @@ class VoiceDesk(PublicLookup):
             return SUPERSEDED
         self.pending.add(rev)
         try:
+            if self.competition:
+                result = await itinerary.competition_options(
+                    p, self.flight, lang, valid, self.acquire
+                )
+                return result if valid() else SUPERSEDED
             call = SimpleNamespace(
                 subject=p.subject, case=p.case, generation=rev, thread=uuid4().hex
             )
@@ -195,6 +241,12 @@ class VoiceDesk(PublicLookup):
             )
             return " ".join(result)
         except Unavailable:
+            if self.competition and valid():
+                return service.phrase(
+                    lang,
+                    "I couldn't verify this booking and available flights. Nothing changed.",
+                    "Ich konnte Buchung und Ersatzflüge nicht prüfen. Nichts geändert.",
+                )
             return service.answer("unavailable", lang) if valid() else SUPERSEDED
         finally:
             self.pending.discard(rev)

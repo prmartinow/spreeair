@@ -1,14 +1,14 @@
 const $ = id => document.getElementById(id);
 const tr = (en,de) => $("language").value === "en" ? en : de;
 const demo=document.documentElement.dataset.demo==="chat";
+function copy(selector,en,de){
+  const element=document.querySelector(selector);
+  element.dataset.en=en;
+  element.dataset.enOriginal=de;
+  element.textContent=tr(en,de);
+}
 if(demo){
   $("start").hidden=true;
-  function copy(selector,en,de){
-    const element=document.querySelector(selector);
-    element.dataset.en=en;
-    element.dataset.enOriginal=de;
-    element.textContent=tr(en,de);
-  }
   copy("#gate .eyebrow span","PRIVATE DEMO","PRIVATE DEMO");
   copy(".demo","Chat · Fictional bookings","Chat · Fiktive Buchungen");
   copy("footer div","Scripted chat · Demo","Skriptbasierter Chat · Demo");
@@ -17,7 +17,7 @@ if(demo){
   copy("#privacy","Use only the fictional details under Passengers. Try “Berlin”, then “Actually Hamburg, and can I bring two bags?” This scripted demo makes no real bookings. Session data is temporary. End the session to clear your chat.","Nutze nur die fiktiven Angaben unter Passagiere. Probiere „Berlin“ und dann „Doch Hamburg, und darf ich zwei Gepäckstücke mitnehmen?“ Die Demo nutzt vorgegebene Antworten und bucht nichts. Die Daten sind temporär. Abmelden löscht den Chat.");
   copy("#setup label span","I agree to temporary processing for this demo.","Ich stimme der vorübergehenden Verarbeitung für diese Demo zu.");
 }
-let desk=null;
+let desk=null, competition=false;
 let page="", generation=0, current=null, directory=[], index=0, panel="hotline";
 const opened = new Set(), scroll = new Map();
 const wave=$("wave"),pen=wave.getContext("2d");
@@ -27,7 +27,7 @@ const labels={
   interrupt:["Interrupted","Unterbrochen"],receipt:["Outcome","Ergebnis"],verified:["Verified","Bestätigt"],
   playback:["Playback","Wiedergabe"],started:["Audio queued","Audio bereit"],signal:["Browser audio detected","Audiosignal im Browser"],error:["Unavailable","Nicht verfügbar"],
   confirmed:["Confirmed","Bestätigt"],pending:["Pending","Ausstehend"],unknown:["Unknown","Unbekannt"],
-  stranded:["Stranded","Gestrandet"],rejected:["Rejected","Abgelehnt"],bags:["Baggage","Gepäck"],
+  exercise:["Test role","Testrolle"],stranded:["Stranded","Gestrandet"],rejected:["Rejected","Abgelehnt"],bags:["Baggage","Gepäck"],
   flight:["Flight change","Umbuchung"],rail:["Train voucher","Bahngutschein"],callback:["Callback","Rückruf"],
   alternatives:["Alternative flights","Ersatzflüge"],route:["Route","Route"],"direct-rail":["Direct train","Direktzug"],sent:["Sent","Gesendet"],open:["Open","Offen"],ready:["Ready","Bereit"]
 };
@@ -68,6 +68,11 @@ $("login").onsubmit=async e=>{
   try{
     const d=await request("entry",{password:$("code").value});
     $("openVoice").hidden=!["mock","preview"].includes(d.voice);
+    competition=d.competition===true;
+    if(competition){
+      copy("#privacy","Use a fictional name, birth year and home city from Passengers. We check the competition API for current alternatives. No bookings. End the session to clear your chat.","Nutze Name, Geburtsjahr und Wohnort aus den fiktiven Testrollen unter Passagiere. Die Wettbewerbs-API liefert aktuelle Alternativen. Keine Buchungen. Abmelden löscht den Chat.");
+      copy("footer div","Competition API · Read only","Wettbewerbs-API · Nur Auskunft");
+    }
     page=d.page; generation=d.generation; $("gate").hidden=true; $("workspace").hidden=false;
     $("error").textContent=""; $("code").value=""; show("hotline"); draw();
   }catch(err){
@@ -119,16 +124,20 @@ function renderTable(){
     $("rows").append(row);
     if(!opened.has(r.flight))continue;
     const sub=node("tr",""),details=node("td","");details.colSpan=3;
-    details.append(node("strong",tr("Birth year and home city","Geburtsjahr und Wohnort")+" · "+r.year+" · "+r.city),
-      node("p",r.status==="stranded"?tr("Try asking about alternatives or a second bag.","Frage nach Alternativen oder einem zweiten Koffer."):tr("Ask about the outcome of the last request.","Frage nach dem Ergebnis der letzten Anfrage.")),
-      node("p",tr("Rehearsal history","Verlauf der Probe")+" · "+(r.history.length?"":tr("No entries","Keine Einträge"))));
-    details.append(node("p",tr("Source · simulated airline","Quelle · simulierte Fluggesellschaft")));
-    for(const h of r.history)details.append(node("p",new Date(h.at*1000).toLocaleString(document.documentElement.lang)+" · "+label(h.change)));
-    if(r.callback){
-      const when=r.callback_at?new Intl.DateTimeFormat(document.documentElement.lang,{
-        dateStyle:"medium",timeStyle:"short",hourCycle:"h23",timeZone:"Europe/Berlin"
-      }).format(new Date(r.callback_at))+" Europe/Berlin":"";
-      details.append(node("p",[tr("Callback","Rückruf"),label(r.callback),when].filter(Boolean).join(" · ")));
+    if(competition){
+      details.append(node("strong",r.year+" · "+r.city),node("p",tr("Use these fictional details in chat or voice to check current flights.","Nenne diese fiktiven Daten im Chat oder am Telefon für aktuelle Flugauskünfte.")));
+    }else{
+      details.append(node("strong",tr("Birth year and home city","Geburtsjahr und Wohnort")+" · "+r.year+" · "+r.city),
+        node("p",r.status==="stranded"?tr("Try asking about alternatives or a second bag.","Frage nach Alternativen oder einem zweiten Koffer."):tr("Ask about the outcome of the last request.","Frage nach dem Ergebnis der letzten Anfrage.")),
+        node("p",tr("Rehearsal history","Verlauf der Probe")+" · "+(r.history.length?"":tr("No entries","Keine Einträge"))));
+      details.append(node("p",tr("Source · simulated airline","Quelle · simulierte Fluggesellschaft")));
+      for(const h of r.history)details.append(node("p",new Date(h.at*1000).toLocaleString(document.documentElement.lang)+" · "+label(h.change)));
+      if(r.callback){
+        const when=r.callback_at?new Intl.DateTimeFormat(document.documentElement.lang,{
+          dateStyle:"medium",timeStyle:"short",hourCycle:"h23",timeZone:"Europe/Berlin"
+        }).format(new Date(r.callback_at))+" Europe/Berlin":"";
+        details.append(node("p",[tr("Callback","Rückruf"),label(r.callback),when].filter(Boolean).join(" · ")));
+      }
     }
     sub.append(details);$("rows").append(sub);
   }
@@ -441,12 +450,13 @@ async function openDesk(data){
     const guide=document.createDocumentFragment();
     const choose=node("button",tr("View passengers","Passagiere ansehen"));
     choose.onclick=()=>show("directory");
-    const prompt=node("p",preview?
+    const prompt=node("p",competition&&preview?
+      tr("“I’m Petra Müller, born in 1971. I live in Leipzig.”","„Ich bin Petra Müller, geboren 1971, und wohne in Leipzig.“"):preview?
       tr("“My flight was cancelled. I’m Alex Winter, born in 1991. I live in Bremen.”","„Mein Flug wurde gestrichen. Ich bin Alex Winter, geboren 1991, und wohne in Bremen.“"):
       tr("“How much luggage can I bring?”","„Wie viel Gepäck darf ich mitnehmen?“"));
     guide.append(node("span",tr("TRY SAYING","SO KANNST DU BEGINNEN")),prompt);
     if(preview){
-      const follow=node("p",tr("“How can I make my 16:30 connection in Hamburg? What about my luggage?”","„Wie schaffe ich meinen Anschluss um 16:30 Uhr in Hamburg? Was ist mit meinem Gepäck?“"));
+      const follow=node("p",competition?tr("“Which flights can I take instead?”","„Welche Ersatzflüge kommen für mich infrage?“"):tr("“How can I make my 16:30 connection in Hamburg? What about my luggage?”","„Wie schaffe ich meinen Anschluss um 16:30 Uhr in Hamburg? Was ist mit meinem Gepäck?“"));
       follow.id="prompt";
       guide.append(follow,choose);
     }

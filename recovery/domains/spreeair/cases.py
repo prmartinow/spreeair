@@ -1,5 +1,6 @@
 """Fictional onboarding data is confined to the offline rehearsal."""
 
+import os
 import re
 import time
 from dataclasses import dataclass
@@ -25,6 +26,20 @@ PEOPLE = (
 )
 
 
+# Fictional caller prompts from CALLING_AGENTS.md, never evidence of a current booking.
+ROLES = (
+    Record("role1", "fra", "Thomas Schmidt", "1965", "Berlin", "SPR32", "FRA"),
+    Record("role2", "cph", "Leon Müller", "1945", "Berlin", "SPR74", "CPH"),
+    Record("role3", "muc", "Petra Müller", "1971", "Leipzig", "SPR21", "MUC"),
+    Record("role4", "zrh", "Matthias Schmidt", "1990", "Schwerin", "SPR61", "ZRH"),
+    Record("role5", "pmi", "Sofia Hoffmann", "2001", "Hannover", "SPR81", "PMI"),
+)
+
+
+def competition_enabled():
+    return {"off": False, "read": True}[os.getenv("SPREEAIR_COMPETITION", "off")]
+
+
 def verify(text):
     return Challenge().answer(text)
 
@@ -32,7 +47,8 @@ def verify(text):
 class Challenge:
     """Only collect volunteered fixture facts during one uninterrupted exchange."""
 
-    def __init__(self):
+    def __init__(self, people=PEOPLE):
+        self.people = people
         self.clear()
 
     def clear(self):
@@ -49,10 +65,10 @@ class Challenge:
         def has(word):
             return re.search(r"(?<!\w)" + re.escape(word.casefold()) + r"(?!\w)", s)
 
-        names = {r.name for r in PEOPLE if has(r.name)}
+        names = {r.name for r in self.people if has(r.name)}
         years = set(re.findall(r"(?<!\w)[12][0-9]{3}(?!\w)", s))
-        cities = {r.city for r in PEOPLE if has(r.city)}
-        flights = set(re.findall(r"\bsp[0-9]{3,5}\b", s))
+        cities = {r.city for r in self.people if has(r.city)}
+        flights = set(re.findall(r"\bspr?[0-9]{1,5}\b", s))
         if names or not self.awaiting():
             self.clear()
         if (
@@ -80,7 +96,7 @@ class Challenge:
         # The same public prompt is used for every name and every failed match.
         matches = [
             r
-            for r in PEOPLE
+            for r in self.people
             if r.name == self.name
             and r.year == self.year
             and r.city in cities

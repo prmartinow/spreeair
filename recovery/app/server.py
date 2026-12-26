@@ -131,6 +131,11 @@ def build(root, password, *, native_factory=None, demo=False, browser_voice=None
                 attempts.append(now)
                 raise Denied()
             info = {"page": admit(), "generation": 0}
+            if demo:
+                from domains.spreeair.cases import competition_enabled
+
+                if competition_enabled():
+                    info["competition"] = True
             if browser_voice and browser_voice.available():
                 info["voice"] = browser_voice.profile
             return web.json_response(info)
@@ -222,7 +227,9 @@ def build(root, password, *, native_factory=None, demo=False, browser_voice=None
                         "paused": x.idle.paused,
                         "goals": {} if x.reverify else x.goals.read().get("goals", {}),
                         "input": x.voice.frames if x.voice else None,
-                        "models": ["Opal · loopback", "Pydantic AI · FunctionModel"]
+                        "models": ["Competition API · GET"]
+                        if x.desk
+                        else ["Opal · loopback", "Pydantic AI · FunctionModel"]
                         if x.native
                         else [
                             "LiveKit · offline" if x.voice else "Chat · scripted",

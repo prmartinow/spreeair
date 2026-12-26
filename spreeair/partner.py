@@ -198,13 +198,30 @@ class Partner:
     ):
         if not api_key.strip():
             raise ValueError("SpreeAir Team-Key fehlt.")
-        self._client = httpx.AsyncClient(
+        client = httpx.AsyncClient(
             base_url=BASE_URL,
             headers={"X-SpreeAir-Key": api_key.strip()},
             transport=transport,
             timeout=5.0,
             trust_env=False,
         )
+        self._init_session(client, allow_writes, coordinator, today)
+
+    @classmethod
+    def read_only(cls):
+        """Trusted local proxy supplies the credential. Never fall back to the network."""
+        partner = cls.__new__(cls)
+        client = httpx.AsyncClient(
+            base_url="http://localhost/api/v1/",
+            headers={"Accept": "application/json", "Connection": "close"},
+            transport=httpx.AsyncHTTPTransport(uds="/competition/reads.sock", retries=0),
+            trust_env=False, follow_redirects=False, timeout=3.0,
+        )
+        partner._init_session(client, False, None, None)
+        return partner
+
+    def _init_session(self, client, allow_writes, coordinator, today):
+        self._client = client
         self._writes = allow_writes is True
         self._today = today
         self._lock = asyncio.Lock()
@@ -319,7 +336,7 @@ class Partner:
                 for last, first in spellings:
                     if (last, first) in search.checked:
                         continue
-                    data = await self._get("passagiere", nachname=last, vorname=first)
+                    data = await self._get("passagiere", vorname=first, nachname=last)
                     for row in _items(data, "treffer"):
                         recorded = (_name(row["nachname"]), _name(row["vorname"]))
                         if recorded not in allowed:
@@ -552,6 +569,8 @@ class Partner:
             f for f in schedule if self._available(f, clock)
             and (person["id"], "umbuchung", f["id"]) not in self._bookings.rejected
         ), key=self._departure)
+        if not self._writes and self._trip(await self._current()) != self._trip(person):
+            raise _Stop("Buchungsstand geändert. Bitte neu prüfen.")
         today = self._day(clock)
         fallback = conditions.fallback(
             person["ziel"], today_available=any(self._departure(f).date() == today for f in options),

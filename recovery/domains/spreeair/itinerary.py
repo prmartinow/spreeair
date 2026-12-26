@@ -125,3 +125,73 @@ def describe(record, options, lang):
         f"Next simulated flight to {record.destination} is {f['number']}, departing {when}. Nothing booked.",
         f"Nächster simulierter Flug nach {record.destination} ist {f['number']}, Abflug am {when}. Nichts gebucht.",
     )
+
+
+async def competition_options(record, spoken_flight, lang, current, acquire):
+    """Reuse the partner's verification, notices, seat and Berlin-time policies."""
+    import asyncio
+    import re
+    from contextlib import aclosing
+
+    from spreeair.partner import Partner
+
+    def check(ok):
+        if not ok or not current():
+            raise Unavailable()
+
+    first, last = record.name.split()
+    try:
+        async with asyncio.timeout(7), aclosing(Partner.read_only()) as api:
+            if not current():
+                raise Unavailable()
+            check((await api.suche(last, first))["status"] == "geburtsjahr_noetig")
+            verified = await api.verifiziere(
+                int(record.year), record.city, spoken_flight or ""
+            )
+            check(verified["status"] == "ok")
+            trip = verified["passagier"]
+            check(
+                trip["ziel"] == record.destination
+                and re.sub(r"[ -]", "", trip["ursprungsflug"]) == record.original
+            )
+            check(trip.get("sonderstatus") != "UMNR")
+            acquire(record)
+            status = trip["status"]
+            if status in ("UMGEBUCHT", "BAHN"):
+                if status == "BAHN":
+                    return phrase(
+                        lang,
+                        "Train voucher already issued. No change made.",
+                        "Bahngutschein bereits ausgestellt. Nichts geändert.",
+                    )
+                return phrase(
+                    lang,
+                    "Already rebooked. No change made.",
+                    "Bereits umgebucht. Nichts geändert.",
+                )
+            check(status == "GESTRANDET" and not trip.get("aktuellerFlug"))
+            result = await api.fluege()
+            check(result["status"] == "ok" and result.get("regelversion") == "v3")
+            flights = result["fluege"][:2]
+            for f in flights:
+                check(
+                    f["ziel"] == record.destination
+                    and re.fullmatch(r"SPR ?\d{1,5}", f["flugNr"])
+                )
+            options = ", ".join(
+                f"{f['flugNr']} · {f['voraussichtlich']}" for f in flights
+            )
+    except (TimeoutError, KeyError, TypeError, ValueError, httpx.HTTPError) as e:
+        raise Unavailable() from e
+    label = f"{record.original} → {record.destination}."
+    if not options:
+        return label + phrase(
+            lang,
+            " No eligible flight today or tomorrow. Nothing booked.",
+            " Heute und morgen kein passender Ersatzflug. Nichts gebucht.",
+        )
+    return label + phrase(
+        lang,
+        f" Alternatives in Berlin time: {options}. Nothing booked.",
+        f" Alternativen in Berliner Zeit: {options}. Nichts gebucht.",
+    )

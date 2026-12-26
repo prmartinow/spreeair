@@ -300,6 +300,7 @@ async def run_job(ctx):
     stop = asyncio.Event()
     room = ctx.room
     session = None
+    public = None
     media_until = None
 
     def halt(*_):
@@ -334,6 +335,8 @@ async def run_job(ctx):
 
     async def close(*_):
         halt()
+        if public and lease.mode == "opal-preview":
+            public.release()
         lease.closed.touch()
         try:
             if session:

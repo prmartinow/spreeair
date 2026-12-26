@@ -355,3 +355,20 @@ Run tests/test_desk.py for dialogue cases, tests.voice_browser for same-tab
 navigation during audio and the isolated opal-preview worker check for both
 tool responses over the mock transport. These fixtures cannot establish live
 speech recognition or the model's choice of tools.
+
+### Competition reads
+
+Set `SPREEAIR_COMPETITION=read` on both the demo web process and Opal preview
+worker. Without this setting they use the original rehearsal. Mount the same
+read-only local volume at `/competition` in both containers. The connector owner
+provides `reads.sock` and five empty readable files named `role1` through
+`role5` on that volume. Keep their inodes stable throughout the deployment.
+Linux advisory locks exclude a second session for the same verified role.
+The client sends credential-free HTTP GETs over that socket. Only the trusted
+proxy adds the team key. No booking action is available in this mode.
+
+Passengers lists fictional prompts from CALLING_AGENTS.md. Opening a row does
+not identify the caller. The shared desk checks the supplied identity and
+itinerary, applies the existing partner client's current strike and seat rules
+and rechecks the passenger before returning alternatives. Failed reads never
+substitute rehearsal inventory. End the chat or call before switching roles.

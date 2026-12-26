@@ -13,7 +13,7 @@ from core.playout import Playout
 from core.session import Denied, Idle, Sessions
 from domains.spreeair import itinerary
 from domains.spreeair import service as airline
-from domains.spreeair.cases import Challenge
+from domains.spreeair.cases import ROLES, Challenge, competition_enabled
 from domains.spreeair.competition import Unavailable
 
 
@@ -30,6 +30,19 @@ class Runtime:
         self.outbox = Outbox(root / "metrics")
 
     def directory(self):
+        if competition_enabled():
+            return [
+                {
+                    "name": r.name,
+                    "year": r.year,
+                    "city": r.city,
+                    "flight": r.original,
+                    "destination": r.destination,
+                    "status": "exercise",
+                    "history": [],
+                }
+                for r in ROLES
+            ]
         rows = []
         for r in airline.PEOPLE:
             case = self.cases.read(r.case)
@@ -104,6 +117,18 @@ class Interaction:
         self.history = []
         self.scope = None
         self.sequence = 0
+        self.desk = None
+        if mode == "chat" and competition_enabled():
+            from adapters.desk import VoiceDesk
+
+            self.desk = VoiceDesk(
+                lambda: (
+                    not self.closed
+                    and not self.idle.paused
+                    and time.monotonic() < self.expires
+                ),
+                language=lambda: self.lang,
+            )
 
     def check(self):
         if self.closed or time.monotonic() >= self.expires:
@@ -448,6 +473,19 @@ class Interaction:
             raise Denied()
         self.idle.activity("input", False)
         self.event("caller", text)
+        if self.desk:
+            self.desk.receive("caller", text)
+            revision = self.desk.revision
+
+            async def answer():
+                if revision == self.desk.revision:
+                    await self.say(
+                        await self.desk.options(),
+                        guard=lambda: revision == self.desk.revision,
+                    )
+
+            self.spawn(answer())
+            return
         pending, self.offer = self.offer if seen == self.sequence - 1 else None, None
         if self.voice and self.speaker.locked():
             self.interrupt()
@@ -560,6 +598,8 @@ class Interaction:
 
     async def close(self):
         self.usage.leave()
+        if self.desk:
+            self.desk.release()
         self.challenge.clear()
         self.app.pages.pause(self.call, True)
         self.offer = None
@@ -569,6 +609,8 @@ class Interaction:
 
     async def finish(self):
         self.closed = True
+        if self.desk:
+            self.desk.release()
         self.usage.leave()
         self.playout.clear()
         for t in tuple(self.jobs):
