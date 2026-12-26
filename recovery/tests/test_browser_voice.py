@@ -15,7 +15,7 @@ from app.server import build
 
 
 @asynccontextmanager
-async def mock(root, *, duration=1):
+async def mock(root, *, duration=1, profile="mock"):
     seen = []
 
     async def handle(req):
@@ -24,7 +24,7 @@ async def mock(root, *, duration=1):
         msg = await ws.receive_json()
         assert set(msg) == {"binding", "request_id", "profile", "lang", "consent"}
         assert uuid.UUID(msg["request_id"]).version == 4 and len(msg["binding"]) == 32
-        assert msg["profile"] == "mock" and msg["consent"] is True
+        assert msg["profile"] == profile and msg["consent"] is True
         events = []
         seen.append(events)
         await ws.send_json(
@@ -48,7 +48,7 @@ async def mock(root, *, duration=1):
     path = str(root / "socket")
     await web.UnixSite(runner, path).start()
     try:
-        yield BrowserVoice("mock", path), seen
+        yield BrowserVoice(profile, path), seen
     finally:
         await runner.cleanup()
 
@@ -137,3 +137,30 @@ def test_bound_voice(tmp_path):
             await post("voice/", 403, data=form)
 
     asyncio.run(run())
+
+
+def test_reject_oversized_issuer_deadlines(tmp_path):
+    async def verify(profile, duration):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+
+        import pytest
+
+        from core.session import Denied
+
+        async with mock(tmp_path, profile=profile, duration=duration) as (voice, _):
+            browser = SimpleNamespace(
+                receive=asyncio.Event().wait, send_json=AsyncMock()
+            )
+            with pytest.raises(Denied):
+                await voice.stream(
+                    browser,
+                    "de",
+                    lambda call: True,
+                    None,
+                    asyncio.get_running_loop().time() + 80,
+                )
+            browser.send_json.assert_not_awaited()
+
+    asyncio.run(verify("mock", 12))
+    asyncio.run(verify("preview", 61))

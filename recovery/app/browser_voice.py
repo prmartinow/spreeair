@@ -19,7 +19,7 @@ SOCKET = "/browser/issuer.sock"
 HTML = Path(__file__).resolve().parents[1] / "web" / "voice.html"
 
 
-async def relay(source, target):
+async def relay(source, target, max_frames):
     count = 0
     started = time.monotonic()
     async for msg in source:
@@ -27,7 +27,7 @@ async def relay(source, target):
         if (
             msg.type != aiohttp.WSMsgType.BINARY
             or len(msg.data) != 960
-            or count > 500
+            or count > max_frames
             or count > 20 + 50 * (time.monotonic() - started)
         ):
             raise Denied()
@@ -39,6 +39,7 @@ class BrowserVoice:
         if profile not in ("mock", "preview"):
             raise ValueError("Invalid voice profile")
         self.profile = profile
+        self.max_seconds = 60 if profile == "preview" else 10
         self.socket = socket
         self.pending = {}
         self.current = None
@@ -67,6 +68,7 @@ class BrowserVoice:
             .replace('lang="de"', f'lang="{lang}"')
             .replace("@PROFILE@", self.profile)
             .replace("@NONCE@", nonce)
+            .replace("@SECONDS@", str(self.max_seconds))
         )
         res = web.Response(text=html, content_type="text/html")
         res.set_cookie(
@@ -104,14 +106,15 @@ class BrowserVoice:
         self.current = (call.page, asyncio.current_task())
         try:
             async with asyncio.timeout_at(
-                asyncio.get_running_loop().time() + min(32, expiry - time.monotonic())
-            ):
+                asyncio.get_running_loop().time()
+                + min(22 + self.max_seconds, expiry - time.monotonic())
+            ) as channel:
                 await ws.prepare(req)
                 if (
                     await ws.receive_str(timeout=2)
                 ) != f"consent:{self.profile}:{nonce}":
                     raise Denied()
-                await self.stream(ws, lang, validate, call)
+                await self.stream(ws, lang, validate, call, channel.when())
         except (
             aiohttp.ClientError,
             OSError,
@@ -127,7 +130,7 @@ class BrowserVoice:
             await ws.close()
         return ws
 
-    async def stream(self, ws, lang, validate, call):
+    async def stream(self, ws, lang, validate, call, deadline):
         async def no_retry(request, handler):
             nonlocal sent
             if sent:
@@ -190,12 +193,16 @@ class BrowserVoice:
                     ):
                         raise Denied()
                     remaining = until / 1000 - time.time()
-                    if not 0 < remaining <= 10:
+                    if not 0.001 <= remaining <= self.max_seconds:
                         raise Denied()
-                    timer.reschedule(asyncio.get_running_loop().time() + remaining)
+                    now = asyncio.get_running_loop().time()
+                    remaining = min(remaining, deadline - now)
+                    if remaining < 0.001:
+                        raise Denied()
+                    timer.reschedule(now + remaining)
                     await ws.send_json({"ready_ms": int(remaining * 1000)})
                     jobs = [
-                        asyncio.create_task(relay(src, dst))
+                        asyncio.create_task(relay(src, dst, self.max_seconds * 50))
                         for src, dst in ((ws, peer), (peer, ws))
                     ]
                     try:

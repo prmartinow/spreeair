@@ -147,9 +147,10 @@ async def registration_loss():
 
 
 async def exercise(mode):
-    trial = mode == "opal-trial"
+    preview = mode == "opal-preview"
+    trial = mode == "opal-trial" or preview
     assert trial == TRIAL
-    opal = mode in ("opal", "opal-trial")
+    opal = mode == "opal" or trial
     binding = OPAL_ENV if opal else {}
     if trial:
         assert net.gethostbyname("app.deepslate.eu") == "127.0.0.1"
@@ -188,7 +189,9 @@ async def exercise(mode):
                     == "Bearer " + binding["DEEPSLATE_API_KEY"]
                 )
                 opened.set()
-                return await opal_socket(ws, captured, heard, completed)
+                return await opal_socket(
+                    ws, captured, heard, completed, "de" if preview else "en"
+                )
             start = await ws.receive_json()
             assert request.headers.get("Authorization") == "Bearer offline"
             cfg = start["session"]
@@ -332,7 +335,8 @@ async def exercise(mode):
             caller_sid="PA_expired" if mode == "sid" else caller.local_participant.sid,
             worker_identity="voice",
             version=1,
-            mode="opal-trial" if trial else "mock",
+            mode=mode if trial else "mock",
+            lang="de" if preview else "en",
             livekit_url=URL,
             mock_url="" if trial else "http://127.0.0.1:8787/v1",
             expires_ms=expiry,
@@ -448,7 +452,11 @@ async def exercise(mode):
                 and not grant.can_update_metadata
             )
         assert not seen
-        cutoff = min(expiry, int(time.time() * 1000) + 9000) if trial else expiry
+        cutoff = (
+            min(expiry, int(time.time() * 1000) + (13000 if preview else 9000))
+            if trial
+            else expiry
+        )
         media_end = time.monotonic() + cutoff / 1000 - time.time()
         advance("media", worker_sid=agent.sid, until_ms=cutoff)
         await asyncio.wait_for(opened.wait(), 5)
@@ -466,7 +474,7 @@ async def exercise(mode):
         sender = asyncio.create_task(send())
         await asyncio.wait_for(heard.wait(), 5)
         start = time.monotonic()
-        if mode in ("withdraw", "deadline", "term", "fence", "opal", "opal-trial"):
+        if trial or mode in ("withdraw", "deadline", "term", "fence", "opal"):
             async with asyncio.timeout(4):
                 stream = rtc.AudioStream(
                     await queue.get(), sample_rate=24000, num_channels=1
@@ -515,7 +523,8 @@ async def exercise(mode):
         assert proc.returncode == 0
         if trial:
             duration = times[1] - times[0]
-            assert 0 < duration < 10 and abs(times[1] - media_end) < 1
+            assert 10 < duration < 14 if preview else 0 < duration < 10
+            assert abs(times[1] - media_end) < 1
             print(
                 "TLS mock socket seconds",
                 round(duration, 3),
@@ -531,7 +540,7 @@ async def exercise(mode):
         assert (
             seen == [True] and not failed.is_set() and not sockets and not await info()
         )
-        if mode in ("withdraw", "deadline", "opal", "opal-trial"):
+        if trial or mode in ("withdraw", "deadline", "opal"):
             replay = await launch(binding)
             assert await asyncio.wait_for(replay.wait(), 8) != 0
             assert not await info()
@@ -571,7 +580,7 @@ async def main():
     assert os.getuid() == os.getgid() == 10001
     ROOT.mkdir(exist_ok=True)
     if TRIAL:
-        assert sys.argv[1:] == ["opal-trial"]
+        assert sys.argv[1:] in (["opal-trial"], ["opal-preview"])
     elif NAME == "spreeair-speedair-opal":
         assert sys.argv[1:] == ["opal"]
         from unittest.mock import patch

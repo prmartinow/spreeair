@@ -34,7 +34,7 @@ def tone(buf, hz):
     ) / len(samples)
 
 
-async def opal_socket(ws, captured, heard, completed):
+async def opal_socket(ws, captured, heard, completed, lang="en"):
     from deepslate.core.proto import realtime_pb2 as pb
 
     async def send(**fields):
@@ -60,8 +60,8 @@ async def opal_socket(ws, captured, heard, completed):
             heard.set()
             await send(
                 user_transcription_result={
-                    "text": "Baggage",
-                    "language": "en",
+                    "text": "Gepäck" if lang == "de" else "Baggage",
+                    "language": lang,
                     "turn_id": 1,
                 }
             )
@@ -77,7 +77,9 @@ async def opal_socket(ws, captured, heard, completed):
             await send(response_end={"turn_id": 1})
         elif field == "tool_call_response":
             assert item.tool_call_response.id == "lookup1"
-            assert "23 kg" in item.tool_call_response.result
+            assert (
+                "23 Kilo" if lang == "de" else "23 kg"
+            ) in item.tool_call_response.result
             await send(response_begin={"turn_id": 2})
             await send(model_text_fragment={"turn_id": 2, "text": "One bag"})
             for _ in range(25):

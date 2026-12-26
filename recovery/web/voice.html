@@ -18,7 +18,8 @@
     <label><input id="agree" type="checkbox" autocomplete="off"><span id="accept"></span></label>
     <button id="talk" disabled></button>
     <button id="stop" hidden></button>
-    <progress id="remaining" max="10" value="10" hidden></progress>
+    <progress id="remaining" max="@SECONDS@" value="@SECONDS@" hidden></progress>
+    <output id="countdown" aria-live="off" hidden></output>
     <p id="state" role="status"></p>
   </main>
 </body>

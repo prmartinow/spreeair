@@ -308,7 +308,22 @@ in logs. Each short-lived HttpOnly cookie is bound to the page generation and a 
 nonce. The tab requests microphone permission only after consent. It sends audio
 after receiving readiness. Starting chat or logging out cancels the voice channel.
 
-Local Unix socket /browser/issuer.sock reachable by chat UID 10001, WebSocket GET http://localhost/internal/v1/opal/stream, no query, compression or retries. Immediately after upgrade the web server sends one text JSON {"request_id":UUIDv4,"binding":32 lowercase hex,"profile":"mock" or "preview","lang":"en" or "de","consent":true}. Bridge returns only one text JSON {"phase":"ready","caller_sid":"PA_…","worker_sid":"PA_…","until_ms":Unix ms deadline} after exact dual readback. Ready within 20s, deadline <=10s from readiness clipped to all earlier expiries. Then binary mono PCM16LE 24000 Hz exactly 960 bytes per 20ms frame in either direction. No more text. Socket end either way terminates once, closes immediately and tears down. One connection at a time. Never log cookie, transcript, body or audio.
+Local Unix socket /browser/issuer.sock reachable by chat UID 10001, WebSocket GET http://localhost/internal/v1/opal/stream, no query, compression or retries. Immediately after upgrade the web server sends one text JSON {"request_id":UUIDv4,"binding":32 lowercase hex,"profile":"mock" or "preview","lang":"en" or "de","consent":true}. Bridge returns only one text JSON {"phase":"ready","caller_sid":"PA_…","worker_sid":"PA_…","until_ms":Unix ms deadline} after exact dual readback. Ready within 20s. Clip the media deadline to all earlier expiries and the selected mode below. Then binary mono PCM16LE 24000 Hz exactly 960 bytes per 20ms frame in either direction. No more text. Socket end either way terminates once, closes immediately and tears down. One connection at a time. Never log cookie, transcript, body or audio.
+
+For protected tester calls, pass the validated request language directly into
+the worker lease as `lang` (de or en) and set `mode="opal-preview"` on the
+Opal trial image. This allows up to 60 seconds of media, 3,000 frames per
+direction. Keep the 90-second overall lease and set the trusted issuer, SFU,
+provider cutoff and edge timeouts consistently. The browser displays the
+remaining allowance from the server. An earlier stop always wins. The original
+`opal-trial` validation and browser mock retain their 10-second limits.
+Run `bash packaging/check.sh "$image" opal-preview` for the network-isolated
+German tool and cutoff check. Use `opal-trial` for the shorter English check.
+
+Try asking for Berlin, correcting to Hamburg and asking about luggage.
+The exercise uses fictional route and baggage answers. The flight misses
+the 16:30 connection, the train arrives at 15:50 and one 23 kg bag is included.
+The worker has no booking or passenger tools.
 
 The issuer must independently enforce admission, budget, identity, exact grants,
 expiry and teardown. Browser timing is a local upper bound. The preview sends audio

@@ -74,3 +74,39 @@ def test_upgrade_rechecks_permission_and_exact_target():
                 await edge.client.close()
 
     asyncio.run(run())
+
+
+def test_language_and_media_ceiling(monkeypatch):
+    from dataclasses import replace
+
+    monkeypatch.setattr(worker, "TRIAL", True)
+    monkeypatch.setattr(worker, "MODEL", OPAL)
+    monkeypatch.setattr(worker.time, "time", lambda: 100)
+    lease = worker.Lease(
+        "gen",
+        "attempt",
+        "room",
+        "RM1",
+        "guest",
+        "PA1",
+        "voice",
+        175000,
+        1,
+        "opal-preview",
+        worker.SIGNAL,
+        "",
+        lang="de",
+    )
+    assert lease.validate().media_seconds(160000) == 60
+    assert replace(lease, mode="opal-trial").validate().media_seconds(110000) == 10
+    for invalid in ("", "fr", None):
+        with pytest.raises(PermissionError):
+            replace(lease, lang=invalid).validate()
+    for current, until in [
+        (lease, 160001),
+        (lease, 100000),
+        (replace(lease, mode="opal-trial"), 110001),
+        (replace(lease, expires_ms=130000), 130001),
+    ]:
+        with pytest.raises(PermissionError):
+            current.media_seconds(until)

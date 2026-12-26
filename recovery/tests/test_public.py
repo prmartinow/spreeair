@@ -76,3 +76,23 @@ def test_withdrawal_between_result_and_publication():
         assert await lookup.lookup("Hamburg") == SUPERSEDED
 
     asyncio.run(verify())
+
+
+@pytest.mark.parametrize(
+    "lang, correction, answer, bags",
+    [
+        ("de", "Hamburg statt Berlin, und mein Gepäck?", "Anschluss", "23 Kilo"),
+        ("en", "Hamburg, not Berlin. How much luggage?", "connection", "23 kg"),
+        ("en", "Actually Hamburg instead of Berlin and baggage", "connection", "23 kg"),
+    ],
+)
+def test_spoken_change_with_independent_question(lang, correction, answer, bags):
+    async def verify():
+        lookup = PublicLookup(lambda: True, language=lambda: lang)
+        lookup.receive("caller", "Berlin")
+        lookup.receive("caller", correction)
+        assert await lookup.lookup("Berlin") == SUPERSEDED
+        assert answer in await lookup.lookup("Hamburg")
+        assert bags in await lookup.lookup("bags")
+
+    asyncio.run(verify())

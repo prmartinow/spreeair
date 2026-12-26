@@ -12,7 +12,7 @@ cp adapters/voice.py "$tmp"
 cp ../.cache/bin/livekit-server "$tmp/bin/"
 chmod -R a+rX "$tmp/tests" "$tmp/bin" "$tmp/voice.py"
 extra=()
-if [[ ${1:-} == opal-trial ]]; then
+if [[ ${1:-} == opal-trial || ${1:-} == opal-preview ]]; then
   # The worker uses its immutable HTTPS origin. Only this offline network
   # namespace maps it to the ephemeral TLS peer. No host trust changes.
   openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=app.deepslate.eu \

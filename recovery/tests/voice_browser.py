@@ -46,7 +46,8 @@ async def run(root):
         check=True,
     )
     tls.load_cert_chain(root / "cert", root / "key")
-    async with mock(root, duration=3) as (voice, seen):
+    duration = 60 if os.getenv("FULL_PREVIEW") == "1" else 12
+    async with mock(root, duration=duration, profile="preview") as (voice, seen):
         app = build(root, password, demo=True, browser_voice=voice)
         runner = web.AppRunner(app, access_log=None)
         await runner.setup()
@@ -65,7 +66,11 @@ async def run(root):
                 },
             )
             assert not await process.wait()
-            assert len(seen) == 1 and max(seen[0]) > 200
+            assert (
+                len(seen) == 1
+                and duration * 50 - 50 <= len(seen[0]) <= duration * 50
+                and max(seen[0]) > 200
+            )
             print("Single bidirectional synthetic channel. Input packets", len(seen[0]))
         finally:
             await runner.cleanup()

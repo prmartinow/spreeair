@@ -81,12 +81,23 @@ class Lease:
     mode: str
     livekit_url: str
     mock_url: str
+    lang: str = "en"
+
+    def media_seconds(self, until_ms):
+        remaining = until_ms / 1000 - time.time()
+        limit = 60 if self.mode == "opal-preview" else 10
+        require(until_ms <= self.expires_ms and 0 < remaining <= limit)
+        return remaining
 
     def validate(self):
         require(type(self.version) is int and self.version == 1)
-        require(self.livekit_url == SIGNAL)
+        require(self.livekit_url == SIGNAL and self.lang in ("de", "en"))
         if TRIAL:
-            require(MODEL == OPAL and self.mode == "opal-trial" and self.mock_url == "")
+            require(
+                MODEL == OPAL
+                and self.mode in ("opal-trial", "opal-preview")
+                and self.mock_url == ""
+            )
         else:
             require(self.mode == "mock" and self.mock_url == MOCK)
         require(
@@ -355,11 +366,11 @@ async def run_job(ctx):
                     if current():
                         if TRIAL:
                             media_until = state["until_ms"]
-                            remaining = media_until / 1000 - time.time()
-                            require(0 < remaining <= 10)
+                            remaining = lease.media_seconds(media_until)
                             deadline = min(deadline, time.monotonic() + remaining)
                             budget.reschedule(
-                                asyncio.get_running_loop().time() + remaining
+                                asyncio.get_running_loop().time()
+                                + max(0, deadline - time.monotonic())
                             )
                         break
                 else:
@@ -401,7 +412,7 @@ async def run_job(ctx):
                 key = protected(PROVIDER)
                 options = {"observe": Evidence(halt)}
             require(TRIAL or key == "offline")
-            public = PublicLookup(current)
+            public = PublicLookup(current, language=lambda: lease.lang)
             session = NativeSession(deadline, current, public.receive)
 
             await session.start(
@@ -410,7 +421,7 @@ async def run_job(ctx):
                 MODEL,
                 key,
                 public.lookup,
-                "en",
+                lease.lang,
                 fixture=None if TRIAL else 8787,
                 session_host=False,
                 **options,

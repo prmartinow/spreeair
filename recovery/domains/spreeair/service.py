@@ -68,10 +68,17 @@ def intent(text):
             else "flight"
         ]
     goals = []
-    found = re.findall(r"\b(berlin|hamburg)\b", s)
-    if found:
-        goals.append(found[-1].title())
-    if re.search(r"bags?|baggage|gepäck|koffer", s):
+    cities = list(re.finditer(r"\b(berlin|hamburg)\b", s))
+    if cities:
+        # "Hamburg instead of Berlin" and "Hamburg, nicht Berlin" retain Hamburg.
+        target = cities[-1]
+        if len(cities) >= 2 and re.fullmatch(
+            r"[,\s]+(?:instead of|rather than|not|statt|anstatt|nicht)\s+",
+            s[cities[-2].end() : target.start()],
+        ):
+            target = cities[-2]
+        goals.append(target[0].title())
+    if re.search(r"\bbags?\b|baggage|luggage|gepäck|koffer", s):
         goals.append("bags")
     if not goals and re.search("flight|flug|cancel|ausfall", s):
         goals.append("origin")
