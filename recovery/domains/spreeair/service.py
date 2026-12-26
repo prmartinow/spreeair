@@ -4,7 +4,6 @@ import re
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-
 from .cases import PEOPLE, eligible, synthetic, verify
 
 BERLIN = ZoneInfo("Europe/Berlin")
@@ -24,6 +23,14 @@ def allowed(record):
     return record in PEOPLE and eligible(synthetic(record), record.subject, time.time())
 
 
+def original_number(text):
+    match = re.fullmatch(
+        r"(?:alternatives?|alternativen|ersatzflüge)\s+(sp\d{3,5})[.!?]?",
+        text.casefold().strip(),
+    )
+    return match[1].upper() if match else None
+
+
 def intent(text):
     s = text.casefold().strip().rstrip(".!")
     if s in {
@@ -39,6 +46,8 @@ def intent(text):
         return ["agree"]
     if re.search(r"\b(child|kind|guardian|family|familie|compare|vergleiche)\b", s):
         return ["restricted"]
+    if re.search(r"\b(alternatives?|alternativen|ersatzflüge)\b", s):
+        return ["alternatives"]
     if any(
         p.name.casefold() in s
         or p.original.casefold() in s
@@ -125,6 +134,18 @@ def answer(code, lang, detail=False, *, slot=None):
         "verified": (
             "Booking verified. How can I help?",
             "Buchung bestätigt. Wie kann ich helfen?",
+        ),
+        "original": (
+            "For a read-only check, type “alternatives” followed by your original flight number.",
+            "Für eine unverbindliche Prüfung schreibe „Alternativen“ und deine ursprüngliche Flugnummer.",
+        ),
+        "unavailable": (
+            "I couldn’t verify the available flights. Would you like a callback?",
+            "Ich konnte die verfügbaren Flüge nicht prüfen. Möchtest du einen Rückruf?",
+        ),
+        "readonly": (
+            "These results are for comparison only. I can arrange a simulated callback.",
+            "Diese Ergebnisse sind nur zum Vergleich. Ich kann einen simulierten Rückruf anbieten.",
         ),
         "bags": (
             "One checked bag up to 23 kg is included. A second is extra.",

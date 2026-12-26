@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+export PYTHONPATH="$PWD/.."
 export REHEARSAL_PASSWORD=$(python -c 'import secrets;print(secrets.token_hex(24))')
 export NODE_PATH="$PWD/../.cache/.browser/node_modules"
 export PLAYWRIGHT_BROWSERS_PATH="$PWD/../.cache/.browser/pw"

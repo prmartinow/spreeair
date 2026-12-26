@@ -11,8 +11,10 @@ from adapters.reason import Request, durable
 from core.goals import Coordinator
 from core.playout import Playout
 from core.session import Denied, Idle, Sessions
+from domains.spreeair import itinerary
 from domains.spreeair import service as airline
 from domains.spreeair.cases import Challenge
+from domains.spreeair.competition import Unavailable
 
 
 class Runtime:
@@ -20,6 +22,7 @@ class Runtime:
         self.native_factory = native_factory
         self.root = root
         self.studio = studio
+        self.receiver = itinerary.rehearsal()
         self.pages = Sessions(root / "pages")
         self.graph = Graph(root / "goals")
         self.cases = Summaries(root / "cases")
@@ -83,6 +86,7 @@ class Interaction:
         self.events = []
         self.record = None
         self.challenge = Challenge()
+        self.lookup_lock = asyncio.Lock()
         self.reverify = False
         self.offer = None
         self.jobs = set()
@@ -252,12 +256,73 @@ class Interaction:
             self.voice.session.interrupt()
             self.event("interrupt", "unknown")
 
-    def search(self, target):
+    def search(self, target, flight=None):
         key = "bags" if target == "bags" else "route"
         rev = self.goals.ask(key, target)
         self.event("lookup", target)
+        if target == "alternatives":
+            self.save()
+            self.spawn(self.checked_flights(rev, flight))
+            return
         self.save(target)
         self.spawn(self.work(key, target, rev))
+
+    async def checked_flights(self, rev, flight):
+        call, record = self.call, self.record
+        until = min(self.expires, time.monotonic() + 6)
+
+        def current():
+            return (
+                self.call == call
+                and self.record is record
+                and not self.reverify
+                and not self.idle.paused
+                and self.current_goal("route", rev)
+                and time.monotonic() < until
+            )
+
+        def unmodified():
+            return airline.allowed(record) and not journal.pending(
+                self.app.root, record.case
+            )
+
+        if not current():
+            return
+        options = None
+        if not record:
+            code = "verify"
+        elif not flight:
+            code = "original"
+        elif flight != record.original or not unmodified():
+            code = "restricted"
+        else:
+            try:
+                async with self.lookup_lock:
+                    options = await itinerary.alternatives(
+                        self.app.receiver, call, record, flight, until, current
+                    )
+            except Unavailable:
+                code = "unavailable"
+        if not current() or not self.goals.admit(
+            "route", rev, "open", time.monotonic(), until
+        ):
+            return
+        text = (
+            itinerary.describe(record, options, self.lang)
+            if options is not None
+            else airline.answer(code, self.lang)
+        )
+
+        def publish():
+            return (
+                self.record is record
+                and self.call == call
+                and not self.reverify
+                and (options is None or unmodified())
+                and self.goals.admit("route", rev, "ready", time.monotonic(), until)
+            )
+
+        await self.say(text, publish, ("route", rev))
 
     def current_goal(self, key, rev):
         self.check()
@@ -376,6 +441,9 @@ class Interaction:
             }:
                 self.goals.apply("question", "")
                 intent = "help"
+            if intent == "alternatives":
+                self.search(intent, airline.original_number(text))
+                continue
             if intent in {"Berlin", "Hamburg", "bags"}:
                 self.search(intent)
                 continue
@@ -407,6 +475,12 @@ class Interaction:
             )
         if intent == "status":
             return self.receipt(journal.readback(self.app.root, self.scope))
+        if (
+            intent == "flight"
+            and self.goals.read().get("goals", {}).get("route", {}).get("target")
+            == "alternatives"
+        ):
+            return tell("readonly")
         if intent != "agree":
             self.scope = self.record.case + (
                 "-callback" if intent == "callback" else ""

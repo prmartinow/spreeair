@@ -178,3 +178,77 @@ def test_callback_consent_and_history(tmp_path, monkeypatch):
         asyncio.run(run())
     finally:
         journal.DBOS.destroy()
+
+
+def test_checked_alternatives(tmp_path):
+    journal.setup(tmp_path)
+
+    async def case():
+        runtime = Runtime(tmp_path, None)
+        a, b = enter(runtime), enter(runtime)
+        await turn(a, "alternatives SP101")
+        assert "home city" in lines(a)[-1]
+        await turn(a, "Alex Winter 1991 Bremen")
+        await turn(b, "Alex Winter 1991 Kiel")
+        await turn(a, "alternatives SP102")
+        assert "cannot share" in lines(a)[-1]
+        await turn(a, "alternatives SP101 or SP102")
+        assert "original flight" in lines(a)[-1]
+        b.lang = "de"
+        await asyncio.gather(
+            turn(a, "alternatives SP101"), turn(b, "Alternativen SP102")
+        )
+        assert "Hamburg" in lines(a)[-1] and "SPR502" in lines(a)[-1]
+        assert "Berlin ist SPR602" in lines(b)[-1] and "11:25" in lines(b)[-1]
+        assert "SPR502" not in str(b.events) and "SPR602" not in str(a.events)
+        assert not runtime.receiver.claims
+        await turn(a, "book it")
+        assert "comparison only" in lines(a)[-1] and not a.offer
+        await turn(a, "yes")
+        assert not journal.pending(tmp_path, a.call.case)
+        await turn(a, "voucher")
+        await turn(a, "yes")
+        await turn(a, "alternatives SP101")
+        assert "cannot share" in lines(a)[-1]
+        await a.finish()
+        await b.finish()
+
+    try:
+        asyncio.run(case())
+    finally:
+        journal.DBOS.destroy()
+
+
+def test_superseded_inventory_and_outage(tmp_path):
+    from domains.spreeair.competition import Unavailable
+
+    journal.setup(tmp_path)
+
+    async def case():
+        runtime = Runtime(tmp_path, None)
+        a = enter(runtime)
+        await turn(a, "Alex Winter 1991 Kiel")
+        async with a.speaker:
+            a.message("alternatives SP102")
+            await asyncio.sleep(0.05)
+            assert a.goals.read()["goals"]["route"]["status"] == "ready"
+            a.message("Hamburg and baggage")
+        await asyncio.gather(*a.jobs)
+        assert not any("SPR602" in s for s in lines(a))
+        assert any("23 kg" in s for s in lines(a)) and any(
+            "16:40" in s for s in lines(a)
+        )
+
+        async def offline(*args, **kwargs):
+            raise Unavailable()
+
+        runtime.receiver.reads.get = offline
+        await turn(a, "alternatives SP102")
+        assert "couldn’t verify" in lines(a)[-1]
+        assert not a.offer
+        await a.finish()
+
+    try:
+        asyncio.run(case())
+    finally:
+        journal.DBOS.destroy()

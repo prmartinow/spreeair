@@ -34,7 +34,7 @@ Run the following inside a disposable PID and network namespace, as an unprivile
 
     bash tests/run-browser.sh
 
-This command creates an ephemeral password and state, runs Chromium with synthetic microphone input and stops both processes. For a separate two-join check run `python -m tests.media`. For manual inspection use `python -m app.server`, enter an eight-character or longer temporary code at the prompt, then open a browser in the same namespace. Stop with Ctrl+C. A manual run keeps synthetic state in .runtime. Never publish this directory. One development replica owns it. Do not mix fixtures and pilot data.
+This command creates an ephemeral password and state, runs Chromium with synthetic microphone input and stops both processes. For a separate two-join check run `python -m tests.media`. For manual inspection use `PYTHONPATH=.. python -m app.server`, enter an eight-character or longer temporary code at the prompt, then open a browser in the same namespace. Stop with Ctrl+C. A manual run keeps synthetic state in .runtime. Never publish this directory. One development replica owns it. Do not mix fixtures and pilot data.
 
 ## Additional offline checks
 
@@ -253,11 +253,19 @@ simulated workflow metadata can remain in RAM until the replica stops.
 No production API, microphone, voice SDK, provider secret or persistent
 volume belongs in this deployment.
 
+For an inventory check, identify a fictional passenger by full name, birth
+year and city. Then type `alternatives SP102` or `Alternativen SP102` for the
+Kiel fixture. The app checks the original flight against the active record
+and sends read requests through the competition receiver to in-memory
+fixtures. It filters cancelled and protected inventory and applies delays.
+A correction replaces an outstanding route lookup. A comparison cannot
+authorize a change. No external API or credentials are configured.
+
 Run from recovery/ with the pinned Python environment, Chromium and Playwright
 in the browser fixture cache. Use an isolated loopback-only network for tests.
 
     python -m pytest -q
-    python -m tests.demo_browser
+    PYTHONPATH=.. python -m tests.demo_browser
     python packaging/select_wheels.py chat > ../.cache/demo/chat.lock
     python -m pip download --only-binary=:all: --no-deps --require-hashes -r ../.cache/demo/chat.lock -d ../.cache/demo/wheelhouse
     packaging/build-chat.sh ../.cache/demo
