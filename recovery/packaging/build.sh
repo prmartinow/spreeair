@@ -10,7 +10,7 @@ case "$profile" in
     *) exit 2 ;;
 esac
 rev=$(git rev-parse --verify HEAD)
-test -z "$(git status --porcelain -- . ../spreeair/{strike,partner,__init__}.py)"
+test -z "$(git status --porcelain -- . ../spreeair/{strike,partner,consent,__init__}.py)"
 ctx=$(mktemp -d)
 trap 'rm -rf "$ctx"' EXIT
 python3 packaging/select_wheels.py "$profile" > "$ctx/worker.lock"
@@ -20,7 +20,7 @@ while read -r hash file; do
     cp "$out/wheelhouse/$file" "$ctx/wheelhouse/"
 done < "$manifest"
 (cd "$ctx/wheelhouse" && sha256sum -c - --quiet) < "$manifest"
-cp --parents worker.py adapters/{__init__,native,opal,public,desk}.py core/{__init__,goals}.py domains/spreeair/{service,cases,competition,itinerary,receiver}.py "$ctx"
+cp --parents worker.py adapters/{__init__,native,opal,public,desk,spoken}.py core/{__init__,goals}.py domains/spreeair/{service,cases,competition,itinerary,receiver}.py "$ctx"
 mkdir "$ctx/spreeair"
 cp ../spreeair/{__init__,strike,partner}.py "$ctx/spreeair/"
 cp "$settings" "$ctx/worker_profile.py"

@@ -15,7 +15,7 @@ from app.server import build
 
 
 @asynccontextmanager
-async def mock(root, *, duration=1, profile="mock"):
+async def mock(root, *, duration=1, profile="mock", observer=None):
     seen = []
 
     async def handle(req):
@@ -39,6 +39,8 @@ async def mock(root, *, duration=1, profile="mock"):
             assert part.type == aiohttp.WSMsgType.BINARY and len(part.data) == 960
             events.append(max(map(abs, memoryview(part.data).cast("h"))))
             await ws.send_bytes(part.data)
+            if observer:
+                observer(len(events))
         return ws
 
     server = web.Application()

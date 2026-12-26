@@ -227,15 +227,6 @@ def create():
     return app
 
 
-def selection(text):
-    match = re.fullmatch(
-        r"(?:please |bitte )?(?:rebook(?: me)?(?: on)?|umbuchen(?: auf)?|buche mich auf) s\s*p\s*r[ -]?(\d{1,5})(?: um)?[.!]?",
-        text.strip(),
-        re.IGNORECASE,
-    )
-    return "SPR" + match[1] if match else None
-
-
 async def ask(session, lang, **data):
     route = "/answer" if "operation" in data else "/offer"
     try:

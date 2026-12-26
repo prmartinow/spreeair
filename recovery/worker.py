@@ -418,7 +418,18 @@ async def run_job(ctx):
             if lease.mode == "opal-preview":
                 from adapters.desk import VoiceDesk
 
-                public = VoiceDesk(current, language=lambda: lease.lang)
+                if os.getenv("SPREEAIR_VOICE_REBOOK") == "1":
+                    from adapters.spoken import SpokenDesk
+
+                    require(os.getenv("SPREEAIR_COMPETITION") == "read")
+                    public = SpokenDesk(
+                        current,
+                        language=lambda: lease.lang,
+                        sids=[lease.caller_sid, state["worker_sid"]],
+                    )
+                    options["spoken"] = True
+                else:
+                    public = VoiceDesk(current, language=lambda: lease.lang)
                 options["booking"] = public.options
             else:
                 public = PublicLookup(current, language=lambda: lease.lang)

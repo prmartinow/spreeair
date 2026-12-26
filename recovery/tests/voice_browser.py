@@ -9,11 +9,32 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+import aiohttp
 from aiohttp import web
 
 from adapters import journal
+from app import browser_voice, rebooking
 from app.server import build
 from tests.test_browser_voice import mock
+
+
+async def exercise_offer(ready, rendered):
+    async with aiohttp.ClientSession(
+        connector=aiohttp.UnixConnector(path=browser_voice.DESK)
+    ) as client:
+
+        async def send(**fields):
+            response = await client.post(
+                "http://localhost/turn",
+                json={"lang": "en", "sids": ["PA_123", "PA_456"], **fields},
+            )
+            assert response.status == 200
+            return await response.json()
+
+        await ready.wait()
+        offer = await send(role="role2", number="SPR23")
+        await rendered.wait()
+        assert (await send(spoken=offer["id"]))["rendered"] is True
 
 
 async def run(root):
@@ -47,7 +68,31 @@ async def run(root):
     )
     tls.load_cert_chain(root / "cert", root / "key")
     duration = 60 if os.getenv("FULL_PREVIEW") == "1" else 12
-    async with mock(root, duration=duration, profile="preview") as (voice, seen):
+    spoken = os.getenv("SPREEAIR_VOICE_REBOOK") == "1"
+    ready, rendered = asyncio.Event(), asyncio.Event()
+
+    def observer(count):
+        if count == 5:
+            ready.set()
+        if count == 110:
+            rendered.set()
+
+    if spoken:
+        browser_voice.DESK = str(root / "voice.sock")
+
+        async def ask(session, lang, **data):
+            assert data == {"role": "role2", "number": "SPR23"}
+            return {
+                "state": "offer",
+                "question": "Shall I rebook you free of charge on flight SPR 23 to Copenhagen on 17 December 2026 at 11:00?",
+                "operation": "offline",
+            }
+
+        rebooking.ask = ask
+    async with mock(root, duration=duration, profile="preview", observer=observer) as (
+        voice,
+        seen,
+    ):
         app = build(root, password, demo=True, browser_voice=voice)
         runner = web.AppRunner(app, access_log=None)
         await runner.setup()
@@ -65,7 +110,14 @@ async def run(root):
                     ),
                 },
             )
-            assert not await process.wait()
+            if spoken:
+                async with asyncio.timeout(duration + 9):
+                    code, _ = await asyncio.gather(
+                        process.wait(), exercise_offer(ready, rendered)
+                    )
+                assert code == 0
+            else:
+                assert not await process.wait()
             assert (
                 len(seen) == 1
                 and duration * 50 - 50 <= len(seen[0]) <= duration * 50

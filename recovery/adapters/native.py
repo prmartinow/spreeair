@@ -164,7 +164,7 @@ class ReadOnlyAgent(Agent):
 
 
 class PreviewAgent(ReadOnlyAgent):
-    def __init__(self, current, lookup, lang, options):
+    def __init__(self, current, lookup, lang, options, spoken=False):
         self.options = options
         super().__init__(
             current,
@@ -174,7 +174,16 @@ class PreviewAgent(ReadOnlyAgent):
             "on the first question and after each identification answer. Ask only for the missing fictional "
             "details from the Passengers tab. Never guess or suggest an identity. Never request real data. "
             "Use only tool results. Explain connection risks and recommend the best option briefly. "
-            "Do not offer to execute actions. Answer baggage separately.",
+            "Answer baggage separately."
+            + (
+                " For a fictional change ask the caller to say Rebook SPR and the replacement number "
+                "or Umbuchen auf SPR and the number. Call booking_options for each request and "
+                "again after every answer including yes or no. Read the returned question verbatim, "
+                "alone and in full. Only report confirmation if the tool returns a confirmed receipt. "
+                "Never infer consent or claim to have changed anything yourself."
+                if spoken
+                else " Do not offer to execute actions."
+            ),
         )
 
     @function_tool
@@ -215,6 +224,7 @@ class NativeSession:
         observe=None,
         session_host=True,
         booking=None,
+        spoken=False,
     ):
         if (
             self.boundary
@@ -242,10 +252,13 @@ class NativeSession:
                 observe=observe,
             )
             self.session = AgentSession(llm=self.model)
+            self.spoken = spoken
+            if spoken:
+                self.session.on("user_state_changed", self._speech)
             self.session.on("conversation_item_added", self._item)
             self.session.on("agent_state_changed", self._state)
             await self.session.start(
-                agent=PreviewAgent(self.valid, lookup, lang, booking)
+                agent=PreviewAgent(self.valid, lookup, lang, booking, spoken)
                 if booking
                 else ReadOnlyAgent(self.valid, lookup, lang),
                 room=room,
@@ -265,15 +278,29 @@ class NativeSession:
             await self.close()
             raise
 
+    def _speech(self, ev):
+        if self.valid() and ev.new_state == "speaking":
+            self.emit("speech_start", None)
+
     def _item(self, ev):
         if (
             self.valid()
             and getattr(ev.item, "role", None) in ("assistant", "user")
-            and ev.item.text_content
+            and (ev.item.text_content or self.spoken)
         ):
+            if self.spoken:
+                if ev.item.role == "user":
+                    self.emit(
+                        "started_at", (ev.item.metrics or {}).get("started_speaking_at")
+                    )
+                elif ev.item.interrupted or not ev.item.text_content:
+                    self.emit("assistant", "")
+                    return
             self.emit(
                 "caller" if ev.item.role == "user" else "assistant",
-                ev.item.text_content[:1000],
+                ""
+                if self.spoken and len(ev.item.text_content or "") > 1000
+                else (ev.item.text_content or "")[:1000],
             )
 
     def _state(self, ev):

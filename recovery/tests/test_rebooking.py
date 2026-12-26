@@ -2,7 +2,9 @@
 
 import asyncio
 import json
+import time
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -19,6 +21,20 @@ from tests.test_runtime import enter, lines, turn
     [
         "ok",
         "browser",
+        "voice",
+        "voice_de",
+        "voice_mismatch",
+        "voice_early",
+        "voice_ambiguous",
+        "voice_interrupt",
+        "voice_no_receipt",
+        "voice_sid",
+        "voice_stale",
+        "voice_change",
+        "voice_lost",
+        "voice_cancel",
+        "voice_disconnect",
+        "voice_nospeech",
         "simulation",
         "ambiguous",
         "stale",
@@ -95,7 +111,7 @@ def test_changes(case, tmp_path, monkeypatch):
         if case == "denied":
             return httpx.Response(409)
         p.update(status="UMGEBUCHT", aktuellerFlug="SPR 23", vorgangId="V-1")
-        if case == "lost":
+        if case in ("lost", "voice_lost"):
             raise httpx.ReadTimeout("after commit")
         if case == "conflict":
             p["vorgangId"] = "V-2"
@@ -111,7 +127,7 @@ def test_changes(case, tmp_path, monkeypatch):
 
     def route(*, uds, retries):
         assert retries == 0
-        if uds == agent.SOCKET:
+        if uds in (agent.SOCKET, str(tmp_path / "voice.sock")):
             return transport(uds=uds)
         assert uds in ("/competition/reads.sock", "/connector/partner.sock")
 
@@ -133,6 +149,9 @@ def test_changes(case, tmp_path, monkeypatch):
         runner = await start()
         chat = enter(Runtime(tmp_path, None))
         try:
+            if case.startswith("voice"):
+                await spoken_change(case, tmp_path, monkeypatch, posts, f)
+                return
             if case == "browser":
                 await check_chat(tmp_path, monkeypatch, posts)
                 return
@@ -259,3 +278,115 @@ async def check_chat(tmp_path, monkeypatch, posts):
         result, _ = await message("Ja, bitte", [second["id"], fresh])
         assert len(posts) == 1 and "bestätigt" in result["value"]
         await post("logout", generation=gen)
+
+
+async def spoken_change(case, tmp_path, monkeypatch, posts, flight):
+    from adapters import spoken
+    from adapters.native import NativeSession
+    from app import browser_voice
+
+    path = str(tmp_path / "voice.sock")
+    monkeypatch.setattr(browser_voice, "DESK", path)
+    monkeypatch.setattr(spoken, "SOCKET", path)
+    sids = ["PA_a", "PA_b"]
+    lang = "de" if case == "voice_de" else "en"
+    desk = spoken.SpokenDesk(lambda: True, language=lambda: lang, sids=sids)
+    voice = browser_voice.BrowserVoice("preview")
+    events = []
+
+    class Browser:
+        async def send_json(self, msg):
+            events.append(msg)
+            if "played" in msg:
+                if case == "voice_no_receipt":
+                    voice.offer.playout.clear()
+                else:
+                    assert voice.offer.playout.observe(msg["played"])
+
+    voice.offer = browser_voice.VoiceOffer(Browser(), sids, lang, lambda: True)
+    native = NativeSession(time.monotonic() + 60, lambda: True, desk.receive)
+    native.spoken = True
+
+    def say(text, role="user", interrupted=False, start=None):
+        if role == "user":
+            native._speech(SimpleNamespace(new_state="speaking"))
+        native._item(
+            SimpleNamespace(
+                item=SimpleNamespace(
+                    role=role,
+                    text_content=text,
+                    interrupted=interrupted,
+                    metrics={"started_speaking_at": start or time.time()},
+                )
+            )
+        )
+
+    server = voice.desk_socket(None)
+    await anext(server)
+    try:
+        say("Petra Müller 1971 Leipzig")
+        assert "SPR 23" in await desk.options()
+        if case == "voice_sid":
+            desk.sids = ["PA_x", "PA_b"]
+        say("Umbuchen auf SPR 23." if lang == "de" else "Rebook S P R 23.")
+        result = await desk.options()
+        assert not posts
+        if case == "voice_sid":
+            assert not events and not desk.offer
+            return
+        question = events[-1]["offer"]
+        assert question in result and "11:00" in question
+        assert "SPR 23" in question
+        before = time.time()
+        assert await desk.options() == spoken.SUPERSEDED
+        if case != "voice_early":
+            say(
+                question.replace("11:00", "10:00")
+                if case == "voice_mismatch"
+                else question,
+                "assistant",
+                interrupted=case == "voice_interrupt",
+            )
+            if desk.render:
+                await desk.render
+        if case == "voice_disconnect":
+            desk.release()
+            assert not posts and not agent.record("P-1")
+            return
+        if case == "voice_nospeech":
+            desk.receive("started_at", time.time())
+            desk.receive("caller", "Yes, please")
+            await desk.options()
+            assert not posts and not agent.record("P-1")
+            return
+        if case == "voice_change":
+            flight["freiePlaetze"] = 0
+        assert not posts
+        say(
+            {
+                "voice_de": "Ja, bitte!",
+                "voice_ambiguous": "Yes, please, but tomorrow",
+                "voice_cancel": "No",
+            }.get(case, "Yes, please."),
+            start=before if case == "voice_stale" else None,
+        )
+        result = await desk.options()
+        if case in ("voice", "voice_de", "voice_lost"):
+            assert len(posts) == 1
+            assert (
+                "unknown"
+                if case == "voice_lost"
+                else "bestätigt"
+                if lang == "de"
+                else "Confirmed"
+            ) in result
+            assert events[-1] == {"outcome": result}
+            say("Yes, please.")
+            await desk.options()
+            assert len(posts) == 1
+        else:
+            assert not posts and not agent.record("P-1")
+    finally:
+        desk.release()
+        voice.offer.close()
+        await server.aclose()

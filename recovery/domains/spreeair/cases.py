@@ -144,3 +144,12 @@ def synthetic(record):
         "policy": "v3",
         "seats": 1,
     }
+
+
+def selection(text):
+    match = re.fullmatch(
+        r"(?:please |bitte )?(?:rebook(?: me)?(?: on)?|umbuchen(?: auf)?|buche mich auf) s\s*p\s*r[ -]?(\d{1,5})(?: um)?[.!]?",
+        text.strip(),
+        re.IGNORECASE,
+    )
+    return "SPR" + match[1] if match else None

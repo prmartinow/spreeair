@@ -405,3 +405,31 @@ dataset only. Leave it unset for normal Berlin time. This uses the existing
 simulation day in the partner client. It cannot change call, consent, credit
 or credential deadlines. For withdrawal restore the previous read-only
 application and remove the private mutation transport, preserving the ledger.
+
+### Confirming a competition flight by voice
+
+For the protected Opal preview set `SPREEAIR_VOICE_REBOOK=1` on web and
+worker together. Keep the web in rebook mode, the worker in read mode and
+the original booking agent and journal unchanged. Share one private socket
+directory at /voice-desk between web (writer) and the dedicated worker
+(read-only). Use UID 10001, mode 0700, on the same node. The socket is
+desk.sock. This can be an isolated subdirectory of the existing local
+storage. No other workload needs this mount. Never mount /booking or
+/connector into the worker. No new public routes, LiveKit grants or keys.
+
+After identification ask for alternatives. Say “Rebook SPR 23” or
+“Umbuchen auf SPR 23” with the actual replacement number. Listen to the
+entire question with the hotline open. Wait for the confirmation prompt
+and say “Yes, please” or “Ja, bitte” to change the fictional booking.
+A missed or interrupted readback, mismatched SIDs, a condition or missing
+playback evidence cannot approve a change. The browser reports scheduled
+playout progress, not proof of human hearing. Only a fresh caller turn can
+provide consent. If the reply is lost, check Status in chat after
+identification. Never submit again to discover the result.
+
+Run tests.voice_browser in the isolated loopback namespace with
+SPREEAIR_COMPETITION=rebook and SPREEAIR_VOICE_REBOOK=1 for the private
+offer display and audio acknowledgement fixture. Use tests/test_rebooking.py
+for spoken approval and loss scenarios against the offline airline.
+Withdraw the two voice switches and socket together to restore advisory
+calls, retaining the ledger, call limits, deadlines and chat access.

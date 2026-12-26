@@ -20,7 +20,7 @@ if(demo){
 let desk=null, competition=false;
 function guideBooking(){
   copy("#privacy","Use a test passenger from Passengers. In chat, type “Rebook SPR 23” with the flight number you want, then check the date and time. Only an explicit yes to that offer changes the fictional booking. Type “Status” to check the result.","Wähle eine Testrolle unter Passagiere. Schreibe im Chat „Umbuchen SPR 23“ mit deiner gewünschten Flugnummer und prüfe Datum und Uhrzeit. Erst ein klares Ja zu diesem Angebot ändert die fiktive Buchung. Mit „Status“ prüfst du das Ergebnis.");
-  copy("footer div","Competition API · Confirm in chat","Wettbewerbs-API · Im Chat bestätigen");
+  copy("footer div","Competition API · Test bookings","Wettbewerbs-API · Testbuchungen");
 }
 let page="", generation=0, current=null, directory=[], index=0, panel="hotline";
 const opened = new Set(), scroll = new Map();
@@ -460,7 +460,8 @@ async function openDesk(data){
     const guide=document.createDocumentFragment();
     const choose=node("button",tr("View passengers","Passagiere ansehen"));
     choose.onclick=()=>show("directory");
-    const prompt=node("p",competition&&preview?
+    const prompt=node("p",data.spoken==="1"?
+      tr("“I’m Leon Müller, born in 1945. I live in Berlin.”","„Ich bin Leon Müller, geboren 1945, und wohne in Berlin.“"):competition&&preview?
       tr("“I’m Petra Müller, born in 1971. I live in Leipzig.”","„Ich bin Petra Müller, geboren 1971, und wohne in Leipzig.“"):preview?
       tr("“My flight was cancelled. I’m Alex Winter, born in 1991. I live in Bremen.”","„Mein Flug wurde gestrichen. Ich bin Alex Winter, geboren 1991, und wohne in Bremen.“"):
       tr("“How much luggage can I bring?”","„Wie viel Gepäck darf ich mitnehmen?“"));
@@ -469,7 +470,8 @@ async function openDesk(data){
       const follow=node("p",competition?tr("“Which flights can I take instead?”","„Welche Ersatzflüge kommen für mich infrage?“"):tr("“How can I make my 16:30 connection in Hamburg? What about my luggage?”","„Wie schaffe ich meinen Anschluss um 16:30 Uhr in Hamburg? Was ist mit meinem Gepäck?“"));
       follow.id="prompt";
       guide.append(follow,choose);
-      if(data.rebook==="1")guide.append(node("p",tr("For a change, end the call and confirm in chat after verifying your details again.","Für eine Umbuchung beende den Anruf und bestätige im Chat nach erneuter Identifizierung.")));
+      if(data.spoken==="1")guide.append(node("p",tr("Say “Rebook SPR” and the flight number. Listen to the full offer. Wait for the confirmation prompt before answering.","Sag „Umbuchen auf SPR“ und die Flugnummer. Höre das ganze Angebot an und warte auf den Hinweis zur Bestätigung.")));
+      else if(data.rebook==="1")guide.append(node("p",tr("For a change, end the call and confirm in chat after verifying your details again.","Für eine Umbuchung beende den Anruf und bestätige im Chat nach erneuter Identifizierung.")));
     }
     replace("empty",guide);
     $("models").textContent=preview?"Opal v3 · LiveKit · PCM 24 kHz":"Mock · LiveKit · PCM 24 kHz";

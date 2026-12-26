@@ -18,6 +18,7 @@ from domains.spreeair.cases import (
     Challenge,
     competition_enabled,
     rebooking_enabled,
+    selection,
 )
 from domains.spreeair.competition import Unavailable
 
@@ -483,7 +484,7 @@ class Interaction:
         decision, self.decision = self.decision, None
         if self.change and not self.change.done():
             self.change.cancel()
-        number = rebooking.selection(text) if rebooking_enabled() else None
+        number = selection(text) if rebooking_enabled() else None
         status = rebooking_enabled() and text.strip().casefold() in (
             "status",
             "booking status",

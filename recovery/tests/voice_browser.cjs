@@ -39,16 +39,24 @@ const assert=require("node:assert/strict");
     assert(await voice.isDisabled("#talk"));
     assert.deepEqual(await voice.evaluate(()=>[captured,upgrades]),[0,0]);
     assert.match(await voice.textContent("#terms"),/60 seconds.*records/);
-    assert.match(await voice.textContent("#prompt"),/Hamburg.*luggage/);
+    const spoken=process.env.SPREEAIR_VOICE_REBOOK==="1";
+    if(spoken){
+      assert.match(await voice.textContent("#terms"),/Spoken confirmation/);
+      assert.match(await voice.textContent("#prompt"),/flights/);
+    }else assert.match(await voice.textContent("#prompt"),/Hamburg.*luggage/);
     await voice.check("#agree");
     await voice.click("#talk");
     await voice.waitForFunction(()=>played>3);
     await voice.waitForSelector("#countdown");
+    if(spoken) {
+      await voice.waitForFunction(()=>document.querySelector("#state").textContent.includes("Yes, please"));
+      assert.match(await voice.textContent("#state"),/SPR 23.*11:00/);
+    }
     assert(await voice.evaluate(()=>document.querySelector("#remaining").max>10));
     await voice.click('[data-panel="directory"]');
-    await voice.fill("#search","Winter");
+    await voice.fill("#search",spoken?"Hoffmann":"Winter");
     await voice.locator("#rows button").first().click();
-    assert.match(await voice.textContent("#rows"),/Bremen.*Kiel|Bremen.*SP102/);
+    assert.match(await voice.textContent("#rows"),spoken?/Hannover/:/Bremen.*Kiel|Bremen.*SP102/);
     await voice.click("#miniMute");
     assert.equal(await voice.evaluate(()=>mic.getAudioTracks()[0].enabled),false);
     await voice.setViewportSize({width:360,height:720});
@@ -58,7 +66,7 @@ const assert=require("node:assert/strict");
     await voice.click("#miniMute");
     assert.equal(await voice.evaluate(()=>mic.getAudioTracks()[0].enabled),true);
     await voice.click('[data-panel="directory"]');
-    assert.equal(await voice.inputValue("#search"),"Winter");
+    assert.equal(await voice.inputValue("#search"),spoken?"Hoffmann":"Winter");
     await voice.click('[data-panel="hotline"]');
     assert(await voice.isVisible("#stop"));
     assert(await voice.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));

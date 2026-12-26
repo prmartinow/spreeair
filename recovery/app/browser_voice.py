@@ -1,6 +1,7 @@
 """One protected, bounded browser audio channel. No provider or SFU credentials."""
 
 import asyncio
+import os
 import re
 import secrets
 import time
@@ -10,7 +11,9 @@ from pathlib import Path
 import aiohttp
 from aiohttp import web
 
+from app import rebooking
 from app.demo import HOST
+from core.playout import Playout
 from core.session import Denied
 from domains.spreeair.cases import competition_enabled, rebooking_enabled
 
@@ -20,10 +23,91 @@ SOCKET = "/browser/issuer.sock"
 HTML = Path(__file__).resolve().parents[1] / "web" / "voice.html"
 
 
-async def relay(source, target, max_frames):
+DESK = "/voice-desk/desk.sock"
+
+
+class VoiceOffer:
+    """Bound to the authenticated WSS and its one internal participant pair."""
+
+    def __init__(self, ws, sids, lang, valid):
+        self.ws, self.sids, self.lang, self.valid = ws, list(sids), lang, valid
+        self.session = secrets.token_hex(16)
+        self.playout = Playout()
+        self.pending = self.ready = self.busy = None
+
+    def close(self):
+        self.playout.clear()
+        if self.busy:
+            self.busy.cancel()
+        self.ready = self.pending = None
+
+    async def turn(self, data):
+        if (
+            self.busy
+            or not self.valid()
+            or data.pop("sids", None) != self.sids
+            or data.pop("lang", None) != self.lang
+        ):
+            raise web.HTTPForbidden()
+        self.busy = asyncio.current_task()
+        try:
+            if (
+                set(data) == {"spoken"}
+                and self.pending
+                and data["spoken"] == self.pending["id"]
+            ):
+                marker = self.playout.begin()
+                await self.ws.send_json({"played": marker})
+                if await self.playout.finish(marker, timeout=2) and self.valid():
+                    self.ready = self.pending
+                    self.pending = None
+                    return {"rendered": True}
+                self.pending = None
+                return {"rendered": False}
+
+            offer = self.ready or self.pending
+            ready, self.ready, self.pending = self.ready, None, None
+            if offer and data == {"cancel": offer["id"]}:
+                message = rebooking.describe({"state": "invalid"}, self.lang)
+                await self.ws.send_json({"outcome": message})
+                return {"message": message}
+            if (
+                set(data) == {"answer", "text"}
+                and ready
+                and data["answer"] == ready["id"]
+            ):
+                args = {"operation": ready["operation"], "text": data["text"]}
+            elif set(data) == {"role", "number"}:
+                args = data
+            else:
+                raise web.HTTPForbidden()
+            result = await rebooking.ask(self.session, self.lang, **args)
+            if not self.valid():
+                raise web.HTTPForbidden()
+            if result["state"] == "offer":
+                self.pending = {
+                    "id": secrets.token_hex(16),
+                    "operation": result["operation"],
+                }
+                await self.ws.send_json({"offer": result["question"]})
+                return {"id": self.pending["id"], "question": result["question"]}
+            message = rebooking.describe(result, self.lang)
+            await self.ws.send_json({"outcome": message})
+            return {"message": message}
+        finally:
+            self.busy = None
+
+
+async def relay(source, target, max_frames, offer=None):
     count = 0
     started = time.monotonic()
     async for msg in source:
+        if offer and msg.type == aiohttp.WSMsgType.TEXT:
+            if not msg.data.startswith("played:") or not offer.playout.observe(
+                msg.data[7:]
+            ):
+                raise Denied()
+            continue
         count += 1
         if (
             msg.type != aiohttp.WSMsgType.BINARY
@@ -42,8 +126,35 @@ class BrowserVoice:
         self.profile = profile
         self.max_seconds = 60 if profile == "preview" else 10
         self.socket = socket
+        self.spoken = (
+            profile == "preview"
+            and rebooking_enabled()
+            and os.getenv("SPREEAIR_VOICE_REBOOK") == "1"
+        )
+        self.offer = None
         self.pending = {}
         self.current = None
+
+    async def desk_socket(self, app):
+        # A separate Unix-only application. Never register /turn on the public router.
+        async def turn(req):
+            offer = self.offer
+            if not offer:
+                raise web.HTTPForbidden()
+            data = await req.json()
+            if not isinstance(data, dict) or self.offer is not offer:
+                raise web.HTTPForbidden()
+            return web.json_response(await offer.turn(data))
+
+        private = web.Application(client_max_size=1024)
+        private.router.add_post("/turn", turn)
+        runner = web.AppRunner(private, access_log=None, handler_cancellation=True)
+        await runner.setup()
+        try:
+            await web.UnixSite(runner, DESK).start()
+            yield
+        finally:
+            await runner.cleanup()
 
     def available(self):
         return Path(self.socket).is_socket()
@@ -76,7 +187,7 @@ class BrowserVoice:
             .replace("<!-- voice -->", desk)
             .replace(
                 '<html lang="de">',
-                f'<html lang="{lang}" data-demo="chat" data-language="{lang}" data-nonce="{nonce}" data-competition="{int(competition_enabled())}" data-rebook="{int(rebooking_enabled())}" data-profile="{self.profile}" data-page="{page}" data-generation="{call.generation}">',
+                f'<html lang="{lang}" data-demo="chat" data-language="{lang}" data-nonce="{nonce}" data-competition="{int(competition_enabled())}" data-rebook="{int(rebooking_enabled())}" data-spoken="{int(self.spoken)}" data-profile="{self.profile}" data-page="{page}" data-generation="{call.generation}">',
             )
         )
         res = web.Response(text=html, content_type="text/html")
@@ -135,6 +246,9 @@ class BrowserVoice:
         ):
             pass
         finally:
+            if self.offer:
+                self.offer.close()
+                self.offer = None
             self.current = None
             await ws.close()
         return ws
@@ -209,9 +323,28 @@ class BrowserVoice:
                     if remaining < 0.001:
                         raise Denied()
                     timer.reschedule(now + remaining)
+                    if self.spoken:
+                        self.offer = VoiceOffer(
+                            ws,
+                            ids,
+                            lang,
+                            lambda: (
+                                not ws.closed
+                                and not peer.closed
+                                and validate(call)
+                                and asyncio.get_running_loop().time() < timer.when()
+                            ),
+                        )
                     await ws.send_json({"ready_ms": int(remaining * 1000)})
                     jobs = [
-                        asyncio.create_task(relay(src, dst, self.max_seconds * 50))
+                        asyncio.create_task(
+                            relay(
+                                src,
+                                dst,
+                                self.max_seconds * 50,
+                                self.offer if src is ws else None,
+                            )
+                        )
                         for src, dst in ((ws, peer), (peer, ws))
                     ]
                     try:

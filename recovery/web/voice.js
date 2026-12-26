@@ -2,6 +2,7 @@ const $=id=>document.getElementById(id);
 const tr=(en,de)=>document.documentElement.lang==="en"?en:de;
 const profile=document.documentElement.dataset.profile;
 const preview=profile==="preview";
+const spoken=preview&&document.documentElement.dataset.spoken==="1";
 const limit=preview?60:10;
 const agree=$("agree"), talk=$("talk"), stop=$("stop"), state=$("state"), meter=$("remaining");
 export function mount(nonce,finish,log,draw){
@@ -15,11 +16,38 @@ const controller={started:false,muted:false,stop:()=>end(finished),mute:()=>{
   $("hint").textContent=controller.muted?tr("Muted","Stumm"):tr("Microphone on","Mikrofon an");
   log("Microphone",controller.muted?"off":"on");
 }};
-let sent=0,received=0;
+let sent=0,received=0,offer="",voiced=0,clearOffer;
+function booking(data){
+  const msg=JSON.parse(data);
+  if(msg.offer||msg.outcome){
+    offer=msg.offer||"";
+    voiced=0;
+    clearTimeout(clearOffer);
+    if(offer)clearOffer=setTimeout(()=>{
+      offer="";
+      state.textContent=tr("Offer expired. Ask for a fresh offer or check Status in chat.","Angebot abgelaufen. Bitte erneut anfragen oder Status im Chat prüfen.");
+    },35000);
+    state.textContent=msg.outcome||offer;
+    return;
+  }
+  if(!offer||!msg.played||voiced<15)return;
+  // Acknowledge only after the buffered offer audio and a visible paint.
+  const text=offer, through=next;
+  function painted(){
+    if(ended||offer!==text||document.hidden||controller.muted||
+       !state.getClientRects().length||audio.state!=="running")return;
+    if(audio.currentTime<through+(audio.outputLatency||0))return requestAnimationFrame(painted);
+    if(socket.readyState!==1||performance.now()>=deadline)return;
+    socket.send("played:"+msg.played);
+    state.textContent=text+tr(" Say “Yes, please” or “No”."," Sag „Ja, bitte“ oder „Nein“.");
+  }
+  requestAnimationFrame(()=>requestAnimationFrame(painted));
+}
 $("backChat").textContent=tr("Back to chat","Zurück zum Chat");
 $("backChat").onclick=()=>end("");
 $("voiceMute").onclick=controller.mute;
-$("terms").textContent=tr(`Up to ${limit} seconds. Use fictional details only. No bookings. `,`Maximal ${limit} Sekunden. Nur erfundene Angaben. Keine Buchungen. `)+
+$("terms").textContent=tr("Up to "+limit+" seconds. Fictional details only. ","Maximal "+limit+" Sekunden. Nur fiktive Angaben. ")+
+  (spoken?tr("Spoken confirmation changes the test booking. ","Eine mündliche Bestätigung ändert die Testbuchung. "):tr("No bookings. ","Keine Buchungen. "))+
   (preview?tr("Deepslate records and stores Opal preview sessions for evaluation and training.","Deepslate zeichnet Opal-Vorschaugespräche zur Auswertung und zum Training auf und speichert sie."):
   tr("Simulated Opal audio. No external provider.","Simulierte Opal-Antwort. Kein externer Dienst."));
 $("accept").textContent=preview?tr("I agree to microphone use and recording for these purposes.","Ich stimme der Mikrofonnutzung und der Aufzeichnung für diese Zwecke zu."):
@@ -33,6 +61,7 @@ function end(reason){
   if(ended)return;
   ended=true;
   clearTimeout(timer);
+  clearTimeout(clearOffer);
   clearTimeout(waitForConsent);
   clearInterval(tick);
   stream?.getTracks().forEach(t=>t.stop());
@@ -115,6 +144,7 @@ talk.onclick=async()=>{
         source.connect(capture).connect(audio.destination);
         return;
       }
+      if(spoken&&typeof data==="string"){booking(data);return}
       if(!(data instanceof ArrayBuffer)||data.byteLength!==960||performance.now()>=deadline)return end(failed);
       const samples=new Int16Array(data);
       const buffer=audio.createBuffer(1,480,24000);
@@ -128,6 +158,7 @@ talk.onclick=async()=>{
       if(next-audio.currentTime>0.5)return end(failed);
       frame.start(next);
       next+=0.02;
+      if(offer&&samples.some(v=>Math.abs(v)>300))voiced++;
     };
   }catch(e){
     end(e.name==="NotAllowedError"?tr("Microphone blocked. No call started.","Mikrofon gesperrt. Kein Anruf gestartet."):failed);

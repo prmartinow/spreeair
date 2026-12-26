@@ -386,6 +386,8 @@ def build(root, password, *, native_factory=None, demo=False, browser_voice=None
     app.router.add_get(prefix + "/assets/{file}", asset)
     app.router.add_post(prefix + "/api/{op}", api)
     if browser_voice:
+        if browser_voice.spoken:
+            app.cleanup_ctx.append(browser_voice.desk_socket)
 
         def valid(call):
             return (
