@@ -14,7 +14,7 @@ while read -r hash file; do
     cp "$out/wheelhouse/$file" "$ctx/wheelhouse/"
 done < packaging/chat-wheels.sha256
 (cd "$ctx/wheelhouse" && sha256sum -c - --quiet) < packaging/chat-wheels.sha256
-cp --parents app/{__init__,server,chat,demo,runtime,browser_voice,rebooking}.py adapters/{__init__,graph,journal,metrics,reason,desk,public}.py \
+cp --parents app/{__init__,server,chat,demo,runtime,browser_voice,rebooking,adviser}.py adapters/{__init__,graph,journal,metrics,reason,desk,public}.py \
     core/{__init__,goals,playout,session}.py domains/spreeair/{__init__,assistance,cases,options,service,competition,itinerary,receiver}.py \
     web/{index.html,pilot.css,pilot.js,voice.html,voice.js,pcm.js} "$ctx/src/recovery/"
 mkdir "$ctx/src/recovery/spreeair"

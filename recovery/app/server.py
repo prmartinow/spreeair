@@ -15,6 +15,7 @@ from pathlib import Path
 from aiohttp import web
 
 from adapters import journal
+from app import adviser
 from app.runtime import Runtime
 from core.session import Denied
 
@@ -141,6 +142,8 @@ def build(root, password, *, native_factory=None, demo=False, browser_voice=None
                 if competition_enabled():
                     info["competition"] = True
                     info["rebook"] = rebooking_enabled()
+                    if info["rebook"] and (models := adviser.available()):
+                        info["advisers"] = models
             if browser_voice and browser_voice.available():
                 info["voice"] = browser_voice.profile
             return web.json_response(info)
@@ -154,6 +157,9 @@ def build(root, password, *, native_factory=None, demo=False, browser_voice=None
         gen = data.pop("generation", None)
         if type(gen) != int:
             raise Denied()
+        model = (
+            adviser.selected(data.pop("adviser", "")) if demo and op == "start" else ""
+        )
         schema = {
             "directory": set(),
             "start": {"lang", "mode", "consent"},
@@ -195,6 +201,7 @@ def build(root, password, *, native_factory=None, demo=False, browser_voice=None
                 if browser_voice:
                     browser_voice.stop(page)
                 x = instance.open(call, data["mode"], data["lang"])
+                x.adviser.model = model
                 try:
                     ticket = await x.connect()
                 except Exception:
@@ -235,7 +242,9 @@ def build(root, password, *, native_factory=None, demo=False, browser_voice=None
                         "paused": x.idle.paused,
                         "goals": {} if x.reverify else x.goals.read().get("goals", {}),
                         "input": x.voice.frames if x.voice else None,
+                        "advice": x.adviser.note,
                         "models": ["Competition API"]
+                        + ([x.adviser.model] if x.adviser.model else [])
                         if x.desk
                         else ["Opal · loopback", "Pydantic AI · FunctionModel"]
                         if x.native
@@ -265,6 +274,7 @@ def build(root, password, *, native_factory=None, demo=False, browser_voice=None
                     raise Denied()
                 x.message(data["text"].strip(), seen)
             if op == "language":
+                x.adviser.clear()
                 x.decision = None
                 if x.change and not x.change.done():
                     x.change.cancel()
@@ -403,12 +413,21 @@ def build(root, password, *, native_factory=None, demo=False, browser_voice=None
             ):
                 raise Denied()
             data = await req.post()
-            if len(data) != 3 or set(data) != {"page", "generation", "lang"}:
+            fields = {"page", "generation", "lang"}
+            if len(data) != len(set(data)) or set(data) not in (
+                fields,
+                fields | {"adviser"},
+            ):
                 raise Denied()
             page = runtime.pages.key(data["page"])
             async with lock_for(page):
                 call = sandboxes[page][1].pages.get(page, int(data["generation"]))
-                response = browser_voice.issue(call, data["lang"], data["page"])
+                response = browser_voice.issue(
+                    call,
+                    data["lang"],
+                    data["page"],
+                    adviser.selected(data.get("adviser", "")),
+                )
                 req[VOICE_PAGE] = True
                 return response
 

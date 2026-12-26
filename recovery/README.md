@@ -484,3 +484,25 @@ time” or “Uhrzeit egal” to clear the cutoff. Reidentify on a new call to s
 case preferences, unresolved activity and callback receipts. An old flight
 enquiry requires fresh availability, an exact new offer and new consent.
 No new environment variables, grants or persistence mounts are required.
+
+## Optional background adviser
+
+On the protected competition desk choose one adviser before starting chat or opening Opal.
+Local checks are the default. Advice appears as a separate question in the page and, during calls, as an event in Developer.
+It does not become an Opal utterance, transcript entry, offer, confirmation or tool request.
+After identity verification, the private booking agent supplies structured trip status and preferences.
+The web process independently projects only day flexibility and flags for departure limit, connection,
+baggage and complaint. No audio, names, original text, exact times, flight or passenger identifiers
+leave the desk for advice. Each distinct projection is attempted once per interaction. New input
+clears pending advice. Interrupted and rejected requests have no automatic retry.
+
+Configure only the web process with SPREEAIR_ADVISERS as a comma-separated subset of the exact IDs
+in app/adviser.py. Mount only its dedicated protected service sockets for UID 10001.
+The eight OpenRouter models use /reasoning/bifrost.sock with a separate SpreeAir rolling
+USD 2 per 24 hours including outstanding holds. gpt-6-luna uses /reasoning/omnigent.sock
+with high reasoning enforced by Omnigent on the existing subscription. No app API keys.
+Require verified service enforcement and caller isolation before enabling each route.
+The private POST /v1/chat/completions has a fixed instruction, structured user facts, no stream,
+no tools and max_tokens 96. Only an eligible exact label in one completed answer for the requested
+model is rendered, using local English or German wording. The 25-second adviser timeout never
+limits calls. Omit the setting and remove mounts to return to local checks. Leave prior holds intact.

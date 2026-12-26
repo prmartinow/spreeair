@@ -198,6 +198,10 @@ async def prepare(api, role, number, language, operation, store, changes):
         return {
             "resume": " ".join(notes),
             "state": "context",
+            "stranded": p["status"] == "GESTRANDET" and not p.get("aktuellerFlug"),
+            "onward": bool(
+                p.get("anschlussInfo") or p.get("sonderstatus") == "ANSCHLUSS"
+            ),
             "goals": goals,
             "question": prior.get("question", "") if not row else "",
             "held": bool(row and row[3] != "rejected"),

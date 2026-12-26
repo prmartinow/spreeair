@@ -68,3 +68,9 @@ html[data-demo="chat"] #start { display: none !important; }
 #events details[data-kind=assistant] {border-left:4px solid #17736c;background:#eef8f7}
 #events details[data-kind=result] {border-left:4px solid var(--ink)}
 #events details[open] p {line-height:1.55;white-space:pre-wrap}
+
+#adviserField:not([hidden]) {display:grid;gap:6px;margin-bottom:12px}
+#adviserField label {font-weight:600}
+#adviser {width:100%;min-width:0;background:white;border:1px solid #c9d4d7;border-radius:10px;padding:10px;color:inherit;font:inherit}
+#adviserField small {line-height:1.4}
+#advice:not([hidden]) {border-left:3px solid #147764;background:#eef8f5;padding:10px 12px;line-height:1.45;overflow-wrap:anywhere;margin-bottom:12px}

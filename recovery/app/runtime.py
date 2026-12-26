@@ -8,6 +8,7 @@ from adapters import journal
 from adapters.graph import Graph, Summaries
 from adapters.metrics import Intervals, Outbox
 from adapters.reason import Request, durable
+from app.adviser import Adviser
 from core.goals import Coordinator
 from core.playout import Playout
 from core.session import Denied, Idle, Sessions
@@ -98,6 +99,7 @@ class Interaction:
         self.mode = mode
         self.native = mode == "voice" and app.native_factory is not None
         self.lang = lang
+        self.adviser = Adviser()
         self.goals = Coordinator(app.graph, call.thread)
         self.speaking_goal = None
         self.idle = Idle()
@@ -143,13 +145,18 @@ class Interaction:
                 from app import rebooking
 
                 async def context(role, changes):
-                    return await rebooking.ask(
+                    version = self.adviser.version
+                    result = await rebooking.ask(
                         self.call.thread,
                         self.lang,
                         role=role,
                         number="context",
                         changes=changes,
                     )
+
+                    if self.desk.current():
+                        self.adviser.start(result, self.lang, version)
+                    return result
 
                 self.desk.context = context
 
@@ -547,6 +554,7 @@ class Interaction:
         if self.idle.paused:
             raise Denied()
         self.idle.activity("input", False)
+        self.adviser.clear()
         self.event("caller", text)
         if self.desk:
             self.dialogue(text, seen)
@@ -662,6 +670,7 @@ class Interaction:
         self.spawn(self.say(airline.result(row, self.lang)))
 
     async def close(self):
+        self.adviser.clear()
         self.usage.leave()
         if self.desk:
             self.decision = None
@@ -674,6 +683,7 @@ class Interaction:
         self.event("pause", "pause")
 
     async def finish(self):
+        self.adviser.clear()
         self.closed = True
         if self.desk:
             self.decision = None

@@ -12,6 +12,7 @@ import aiohttp
 from aiohttp import web
 
 from app import rebooking
+from app.adviser import Adviser, available
 from app.demo import HOST
 from core.playout import Playout
 from core.session import Denied
@@ -29,13 +30,19 @@ DESK = "/voice-desk/desk.sock"
 class VoiceOffer:
     """Bound to the authenticated WSS and its one internal participant pair."""
 
-    def __init__(self, ws, sids, lang, valid):
+    def __init__(self, ws, sids, lang, valid, model=""):
+        self.adviser = Adviser(model)
         self.ws, self.sids, self.lang, self.valid = ws, list(sids), lang, valid
         self.session = secrets.token_hex(16)
         self.playout = Playout()
         self.pending = self.ready = self.busy = None
 
+    async def advice(self, value):
+        if self.valid():
+            await self.ws.send_json({"event": "advice", "value": value})
+
     def close(self):
+        self.adviser.clear()
         self.playout.clear()
         if self.busy:
             self.busy.cancel()
@@ -70,6 +77,8 @@ class VoiceOffer:
                 or len(data["value"]) > 1200
             ):
                 raise web.HTTPForbidden()
+            if data["event"] == "audio" and data["value"] == "speech":
+                self.adviser.clear()
             await self.ws.send_json(data)
             return {"received": True}
         if set(data) == {"signal"} and data["signal"] in (
@@ -77,6 +86,7 @@ class VoiceOffer:
             "resume",
             "interrupt",
         ):
+            self.adviser.clear()
             if data["signal"] == "interrupt":
                 self.playout.clear()
                 self.ready = self.pending = None
@@ -128,10 +138,13 @@ class VoiceOffer:
                 args = data
             else:
                 raise web.HTTPForbidden()
+            self.adviser.clear()
+            version = self.adviser.version
             result = await rebooking.ask(self.session, self.lang, **args)
             if not self.valid():
                 raise web.HTTPForbidden()
             if args.get("number") == "context":
+                self.adviser.start(result, self.lang, version, self.advice)
                 return result
             if result["state"] == "offer":
                 self.pending = {
@@ -212,7 +225,9 @@ class BrowserVoice:
         if self.current and self.current[0] == page:
             self.current[1].cancel()
 
-    def issue(self, call, lang, page):
+    def issue(self, call, lang, page, model=""):
+        if model and (not self.spoken or self.profile != "preview"):
+            raise Denied()
         if (
             not self.available()
             or self.current
@@ -223,10 +238,18 @@ class BrowserVoice:
             raise Denied()
         token = secrets.token_urlsafe(32)
         nonce = secrets.token_hex(16)
-        self.pending[call.page] = (token, nonce, call, lang, time.monotonic() + 90)
+        self.pending[call.page] = (
+            token,
+            nonce,
+            call,
+            lang,
+            time.monotonic() + 90,
+            model,
+        )
         # Only the protected POST document is allowed to capture audio.
         # Keep the existing tab-scoped session entirely in memory.
         desk = HTML.read_text()
+        models = ",".join(available()) if self.spoken else ""
         html = (
             HTML.with_name("index.html")
             .read_text()
@@ -235,7 +258,7 @@ class BrowserVoice:
             .replace("<!-- voice -->", desk)
             .replace(
                 '<html lang="de">',
-                f'<html lang="{lang}" data-demo="chat" data-language="{lang}" data-nonce="{nonce}" data-competition="{int(competition_enabled())}" data-rebook="{int(rebooking_enabled())}" data-spoken="{int(self.spoken)}" data-profile="{self.profile}" data-page="{page}" data-generation="{call.generation}">',
+                f'<html lang="{lang}" data-demo="chat" data-language="{lang}" data-adviser="{model}" data-advisers="{models}" data-nonce="{nonce}" data-competition="{int(competition_enabled())}" data-rebook="{int(rebooking_enabled())}" data-spoken="{int(self.spoken)}" data-profile="{self.profile}" data-page="{page}" data-generation="{call.generation}">',
             )
         )
         res = web.Response(text=html, content_type="text/html")
@@ -263,7 +286,7 @@ class BrowserVoice:
         ws = web.WebSocketResponse(compress=False, max_msg_size=961, timeout=0.25)
         if not ws.can_prepare(req).ok:
             raise Denied()
-        for key, nonce, call, lang, expiry in self.pending.values():
+        for key, nonce, call, lang, expiry, model in self.pending.values():
             if secrets.compare_digest(key, token):
                 break
         else:
@@ -281,7 +304,7 @@ class BrowserVoice:
                     await ws.receive_str(timeout=2)
                 ) != f"consent:{self.profile}:{nonce}":
                     raise Denied()
-            await self.stream(ws, lang, validate, call)
+            await self.stream(ws, lang, validate, call, model)
         except (
             aiohttp.ClientError,
             OSError,
@@ -300,7 +323,7 @@ class BrowserVoice:
             await ws.close()
         return ws
 
-    async def stream(self, ws, lang, validate, call):
+    async def stream(self, ws, lang, validate, call, model=""):
         async def no_retry(request, handler):
             nonlocal sent
             if sent:
@@ -378,6 +401,7 @@ class BrowserVoice:
                                 and validate(call)
                                 and asyncio.get_running_loop().time() < timer.when()
                             ),
+                            model,
                         )
                     await ws.send_json({"ready_ms": int(remaining * 1000)})
                     jobs = [

@@ -30,6 +30,11 @@ const assert=require("node:assert/strict");
     await main.fill("#code",process.env.REHEARSAL_PASSWORD);
     await main.click("#login button");
     await main.selectOption("#language","en");
+    if(process.env.SPREEAIR_VOICE_REBOOK==="1"){
+      await main.waitForSelector("#adviser");
+      assert.equal(await main.inputValue("#adviser"),"");
+      await main.selectOption("#adviser","gpt-6-luna");
+    }
     const voice=main;
     await main.click("#openVoice");
     await voice.waitForSelector("#agree");
@@ -51,6 +56,10 @@ const assert=require("node:assert/strict");
     await voice.waitForFunction(()=>played>3);
     assert.equal(await voice.locator("#countdown,#remaining").count(),0);
     await voice.waitForFunction(()=>/^0:0[1-5]$/.test(document.querySelector("#timer").textContent));
+    if(spoken){
+      await voice.waitForFunction(()=>document.querySelector("#events").textContent.includes("baggage allowance"),null,{timeout:duration*1000});
+      assert.match(await voice.textContent("#models"),/gpt-6-luna/);
+    }
     if(spoken) {
       await voice.waitForFunction(()=>document.querySelector("#state").textContent.includes("Yes, please"),null,{timeout:duration*1000});
       if(duration>90)assert(await voice.evaluate(()=>framesPlayed>4500));

@@ -13,7 +13,7 @@ import aiohttp
 from aiohttp import web
 
 from adapters import journal
-from app import browser_voice, rebooking
+from app import adviser, browser_voice, rebooking
 from app.server import build
 from tests.test_browser_voice import mock
 
@@ -35,8 +35,9 @@ async def exercise_offer(ready, rendered):
         await send(event="caller", value="<b>fictional caller</b>")
         await send(event="goals", value="MUC · bags")
         await send(event="case", value="SPR81 · Callback pending")
-        offer = await send(role="role2", number="SPR23")
+        await send(role="role2", number="context")
         await rendered.wait()
+        offer = await send(role="role2", number="SPR23")
         assert (await send(spoken=offer["id"]))["rendered"] is True
 
 
@@ -85,7 +86,23 @@ async def run(root):
     if spoken:
         browser_voice.DESK = str(root / "voice.sock")
 
+        os.environ["SPREEAIR_ADVISERS"] = adviser.LUNA
+        adviser.socket = lambda model: browser_voice.DESK
+
+        async def choose(model, facts):
+            assert model == adviser.LUNA and facts["choices"] == ["baggage"]
+            return "baggage"
+
+        adviser.choose = choose
+
         async def ask(session, lang, **data):
+            if data.get("number") == "context":
+                return {
+                    "state": "context",
+                    "stranded": True,
+                    "held": False,
+                    "goals": {"bags": True},
+                }
             assert data == {"role": "role2", "number": "SPR23"}
             return {
                 "state": "offer",
