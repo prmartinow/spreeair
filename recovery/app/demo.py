@@ -5,6 +5,7 @@ from aiohttp import web
 from core.session import Denied
 
 HOST = "demo.p12w.xyz"
+VOICE_PAGE = web.RequestKey("voice_page", bool)
 
 
 @web.middleware
@@ -32,4 +33,16 @@ async def protected(req, handler):
             "X-Robots-Tag": "noindex, nofollow",
         }
     )
+    if req.path == "/spreeair/" and response.status == 200:
+        response.headers["Referrer-Policy"] = "same-origin"
+    if req.get(VOICE_PAGE):
+        response.headers["Permissions-Policy"] = (
+            "camera=(), microphone=(self), geolocation=()"
+        )
+        response.headers["Content-Security-Policy"] = response.headers[
+            "Content-Security-Policy"
+        ].replace(
+            "connect-src 'self';",
+            "connect-src 'self' wss://demo.p12w.xyz/spreeair/voice/;",
+        )
     return response

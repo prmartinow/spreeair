@@ -57,8 +57,10 @@ def validate_entry_code(password):
         raise ValueError("Provide a printable entry code (8+ characters)")
 
 
-def build(root, password, *, native_factory=None, demo=False):
+def build(root, password, *, native_factory=None, demo=False, browser_voice=None):
     validate_entry_code(password)
+    if browser_voice and not demo:
+        raise ValueError("Protected demo only")
     studio = None
     if not demo:
         from adapters.voice import Studio
@@ -72,6 +74,8 @@ def build(root, password, *, native_factory=None, demo=False):
     sandboxes = {}
 
     def discard(page):
+        if browser_voice:
+            browser_voice.stop(page)
         entry = sandboxes.pop(page, None)
         if entry:
             work, sandbox = entry
@@ -126,7 +130,10 @@ def build(root, password, *, native_factory=None, demo=False):
             if not hmac.compare_digest(data["password"].encode(), password.encode()):
                 attempts.append(now)
                 raise Denied()
-            return web.json_response({"page": admit(), "generation": 0})
+            info = {"page": admit(), "generation": 0}
+            if browser_voice and browser_voice.available():
+                info["voice"] = browser_voice.profile
+            return web.json_response(info)
         page = runtime.pages.key(req.headers.get("X-Page", ""))
         instance = sandboxes[page][1] if demo else runtime
         if demo and (
@@ -175,6 +182,8 @@ def build(root, password, *, native_factory=None, demo=False):
                     or data["consent"] is not True
                 ):
                     raise Denied()
+                if browser_voice:
+                    browser_voice.stop(page)
                 x = instance.open(call, data["mode"], data["lang"])
                 try:
                     ticket = await x.connect()
@@ -329,13 +338,15 @@ def build(root, password, *, native_factory=None, demo=False):
                 ),
                 content_type="text/html",
             )
+        if browser_voice and name in ("voice.js", "pcm.js"):
+            return web.FileResponse(HERE / "web" / name)
         if name not in ASSETS:
             raise web.HTTPNotFound()
         return web.FileResponse(ASSETS[name])
 
     prefix = "/spreeair" if demo else ""
     if demo:
-        from app.demo import protected
+        from app.demo import VOICE_PAGE, protected
     app = web.Application(
         middlewares=[protected if demo else private], client_max_size=8192
     )
@@ -349,6 +360,36 @@ def build(root, password, *, native_factory=None, demo=False):
     app.router.add_get(prefix + "/", asset)
     app.router.add_get(prefix + "/assets/{file}", asset)
     app.router.add_post(prefix + "/api/{op}", api)
+    if browser_voice:
+
+        def valid(call):
+            return (
+                call.page in sandboxes
+                and sandboxes[call.page][1].pages.get(call.page, call.generation)
+                == call
+            )
+
+        async def voice_page(req):
+            if (
+                req.raw_path != "/spreeair/voice/"
+                or req.content_type != "application/x-www-form-urlencoded"
+            ):
+                raise Denied()
+            data = await req.post()
+            if len(data) != 3 or set(data) != {"page", "generation", "lang"}:
+                raise Denied()
+            page = runtime.pages.key(data["page"])
+            async with lock_for(page):
+                call = sandboxes[page][1].pages.get(page, int(data["generation"]))
+                response = browser_voice.issue(call, data["lang"])
+                req[VOICE_PAGE] = True
+                return response
+
+        async def voice_audio(req):
+            return await browser_voice.open(req, valid)
+
+        app.router.add_post("/spreeair/voice/", voice_page)
+        app.router.add_get("/spreeair/voice/audio", voice_audio, allow_head=False)
     return app
 
 

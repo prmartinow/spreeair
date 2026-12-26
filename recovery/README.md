@@ -290,3 +290,32 @@ model spoke or what a listener heard.
 For a new offline build use the cached wheelhouse and the commands above
 with the clean current revision in place of the historical pin. This does
 not change an approved artifact or reopen a previous test window.
+
+### Protected browser audio
+
+Build the web image as for chat with `bash packaging/build-chat.sh ../.cache/demo`.
+By default the app offers only synthetic chat. The dedicated deployment can set
+`SPREEAIR_VOICE=mock` or `SPREEAIR_VOICE=preview` and mount the restricted
+`/browser/issuer.sock` Unix socket. A missing socket leaves voice hidden at login.
+The web container needs no network egress, provider credentials or room signing key.
+Use the same passcode projection for either deployment.
+
+After login the caller opens a separate protected tab via a same-origin form POST
+to `/spreeair/voice/`. Preserve Origin and allow the upstream microphone policy only
+on the authenticated HTML response. Only the exact query-free
+`/spreeair/voice/audio` path may upgrade. Suppress request bodies, cookies and audio
+in logs. Each short-lived HttpOnly cookie is bound to the page generation and a tab
+nonce. The tab requests microphone permission only after consent. It sends audio
+after receiving readiness. Starting chat or logging out cancels the voice channel.
+
+Local Unix socket /browser/issuer.sock reachable by chat UID 10001, WebSocket GET http://localhost/internal/v1/opal/stream, no query, compression or retries. Immediately after upgrade the web server sends one text JSON {"request_id":UUIDv4,"binding":32 lowercase hex,"profile":"mock" or "preview","lang":"en" or "de","consent":true}. Bridge returns only one text JSON {"phase":"ready","caller_sid":"PA_…","worker_sid":"PA_…","until_ms":Unix ms deadline} after exact dual readback. Ready within 20s, deadline <=10s from readiness clipped to all earlier expiries. Then binary mono PCM16LE 24000 Hz exactly 960 bytes per 20ms frame in either direction. No more text. Socket end either way terminates once, closes immediately and tears down. One connection at a time. Never log cookie, transcript, body or audio.
+
+The issuer must independently enforce admission, budget, identity, exact grants,
+expiry and teardown. Browser timing is a local upper bound. The preview sends audio
+to Deepslate for processing, evaluation and training. Use fictional details only.
+
+Run `python -m pytest -q tests/test_browser_voice.py` in the test environment.
+Run `PYTHONPATH=.. python -m tests.voice_browser` inside the existing loopback-only
+user and network namespace with Chromium and OpenSSL. The test maps the demo
+name to loopback, uses a disposable certificate and checks synthetic audio against
+a Unix socket echo fixture. It does not exercise the cluster or provider.

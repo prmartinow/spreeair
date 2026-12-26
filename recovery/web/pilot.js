@@ -66,6 +66,7 @@ $("login").onsubmit=async e=>{
   $("error").textContent="";
   try{
     const d=await request("entry",{password:$("code").value});
+    $("openVoice").hidden=!["mock","preview"].includes(d.voice);
     page=d.page; generation=d.generation; $("gate").hidden=true; $("workspace").hidden=false;
     $("error").textContent=""; $("code").value=""; show("hotline"); draw();
   }catch(err){
@@ -149,6 +150,7 @@ function renderCall(){
   document.body.classList.toggle("chatting",!!x?.chat);
   $("hangup").querySelector("span").textContent=$("miniEnd").textContent=x?.chat?
     tr("End chat","Chat beenden"):tr("End call","Auflegen");
+  $("openVoice").disabled=!!x;
   $("setup").hidden=!!x;$("active").hidden=!x;$("mini").hidden=!x||panel==="hotline";
   $("miniMute").hidden=$("mute").hidden=$("interrupt").hidden=!x||x.chat;
   $("resume").hidden=!x?.paused;$("mute").disabled=$("miniMute").disabled=!!x?.paused;
@@ -298,7 +300,19 @@ function reset(){
   $("transcript").hidden=true;$("empty").hidden=false;$("chatInput").value=$("filter").value="";
   renderCall();draw();
 }
+$("openVoice").onclick=()=>{
+  if(!demo||!page||current)return;
+  const form=document.createElement("form");
+  Object.assign(form,{action:"./voice/",method:"post",target:"_blank",rel:"noopener"});
+  for(const [name,value] of Object.entries({page,generation,lang:$("language").value})){
+    const input=document.createElement("input");
+    Object.assign(input,{type:"hidden",name,value});
+    form.append(input);
+  }
+  document.body.append(form); form.submit(); form.remove();
+};
 function clearPage(){
+  $("openVoice").hidden=true;
   page="";generation=0;directory=[];index=0;opened.clear();scroll.clear();
   $("rows").replaceChildren();$("search").value="";$("sort").value="name";
   reset();$("workspace").hidden=true;$("gate").hidden=false;

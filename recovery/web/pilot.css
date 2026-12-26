@@ -48,3 +48,17 @@ html[data-demo="chat"] #start { display: none !important; }
   .chatting .conversation {height:clamp(335px, 100dvh - 260px, 700px)}
   .chatting #booking {flex-shrink:0}
 }
+#openVoice {background:var(--ink);color:white;border-radius:12px;padding:12px 18px;margin:12px auto}
+#openVoice[hidden] {display:none}
+.opal {margin:clamp(16px,10vh,100px) auto;width:min(94%,460px);background:white;padding:clamp(18px,5vw,36px);border:1px solid var(--edge);border-radius:24px;display:grid;gap:20px}
+.opal div,.opal label {display:flex;align-items:center;gap:10px}
+.opal div {font-size:20px;font-weight:800}
+.opal #profile {margin-left:auto;font-size:13px;border-radius:20px;padding:4px 10px;background:#ffe5d4}
+.opal h1 {font-size:clamp(26px,5vw,36px);letter-spacing:-.04em;line-height:1.12}
+.opal #prompt {font-size:18px;border-left:3px solid var(--accent);padding-left:14px}
+.opal #terms,.opal #state {font-size:14px;color:#425967}
+.opal input {flex-shrink:0;width:22px;height:22px;accent-color:var(--ink)}
+.opal button {padding:14px;border-radius:12px;background:var(--ink);color:white;font-size:16px}
+.opal #stop {background:#9e331a}
+.opal [hidden] {display:none}
+.opal progress {accent-color:var(--accent);width:100%}
