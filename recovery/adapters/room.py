@@ -1,13 +1,10 @@
 """One injected, read-only native worker for an isolated development room."""
 
-import asyncio
-import time
-
 from adapters.native import NativeSession
+from adapters.public import PublicLookup
 from adapters.reason import Request, durable
 from adapters.voice import URL, Voice
 from core.session import Denied
-from domains.spreeair import service
 
 
 class OpalRoom(Voice):
@@ -21,7 +18,14 @@ class OpalRoom(Voice):
         self.settings = settings
         self.fixture = fixture
         self.native = NativeSession(interaction.expires, self.current, self.receive)
-        self.pending = set()
+        self.public = PublicLookup(
+            self.current,
+            goals=interaction.goals,
+            reason=self.reason,
+            emit=interaction.event,
+            activity=interaction.idle.activity,
+            language=lambda: self.x.lang,
+        )
 
     def current(self):
         try:
@@ -36,56 +40,13 @@ class OpalRoom(Voice):
             if value == "speaking":
                 self.x.playout.begin()
             return
-        if kind == "caller":
-            # Revoke superseded work before the provider issues a new tool call.
-            for target in service.intent(value):
-                if target in {"Hamburg", "Berlin", "bags"}:
-                    self.x.goals.ask("bags" if target == "bags" else "route", target)
+        self.public.receive(kind, value)
         self.x.event(kind, value)
 
-    async def lookup(self, topic):
-        if not self.current() or topic not in ("Hamburg", "Berlin", "bags"):
-            raise Denied()
-        key = "bags" if topic == "bags" else "route"
-        goals = self.x.goals
-        prior = goals.read().get("goals", {}).get(key)
-        if prior and prior["target"] != topic:
-            return "Superseded. Do not speak this result."
-        if prior and prior["status"] != "open":
-            return "Already answered. Do not repeat."
-        rev = prior["revision"] if prior else goals.ask(key, topic)
-        token = key, rev
-        if token in self.pending:
-            return "Already in progress. Do not repeat."
-        self.pending.add(token)
-        self.x.idle.activity(token, True)
-        start = time.monotonic()
-        self.x.event("lookup", topic)
-        try:
-            async with asyncio.timeout(6):
-                result = await durable(
-                    self.x.call.thread, Request(goal=key, target=topic, revision=rev)
-                )
-            if not self.current() or not goals.admit(
-                key, rev, "open", time.monotonic(), start + 6
-            ):
-                return "Superseded. Do not speak this result."
-            self.x.event(
-                "result",
-                dict(
-                    target=topic,
-                    choice=result.choice,
-                    conflicts=result.conflicts,
-                    evidence=result.evidence,
-                    ms=round(1000 * (time.monotonic() - start)),
-                ),
-            )
-            if not goals.admit(key, rev, "ready", time.monotonic(), start + 6):
-                raise Denied()
-            return service.answer(topic, self.x.lang)
-        finally:
-            self.pending.discard(token)
-            self.x.idle.activity(token, False)
+    async def reason(self, key, topic, rev):
+        return await durable(
+            self.x.call.thread, Request(goal=key, target=topic, revision=rev)
+        )
 
     async def start(self):
         await self.room.connect(URL, self.studio.token(self.name, "assistant"))
@@ -95,7 +56,7 @@ class OpalRoom(Voice):
             self.native,
             self.room,
             self.identity,
-            self.lookup,
+            self.public.lookup,
             self.x.lang,
             fixture=self.fixture,
         )

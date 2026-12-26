@@ -21,7 +21,7 @@ from livekit.protocol import agent
 
 from adapters.native import ASTRA, GPT, OPAL, NativeSession
 from adapters.opal import OpalSettings
-from domains.spreeair.service import answer
+from adapters.public import PublicLookup
 from worker_profile import MODEL, NAME, OPAL_BINDING, TRIAL
 
 ROOT = Path("/run/spreeair-livekit")
@@ -401,17 +401,15 @@ async def run_job(ctx):
                 key = protected(PROVIDER)
                 options = {"observe": Evidence(halt)}
             require(TRIAL or key == "offline")
-            session = NativeSession(deadline, current, lambda *_: None)
-
-            async def lookup(topic):
-                return answer(topic, "en")
+            public = PublicLookup(current)
+            session = NativeSession(deadline, current, public.receive)
 
             await session.start(
                 room,
                 lease.caller,
                 MODEL,
                 key,
-                lookup,
+                public.lookup,
                 "en",
                 fixture=None if TRIAL else 8787,
                 session_host=False,

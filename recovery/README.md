@@ -276,3 +276,17 @@ gateway-only ingress on TCP 8080. Probe /healthz privately. Mount only the
 managed entry code read-only at /run/secrets/spreeair-demo/password.
 The image starts python -m app.chat and fails closed on a missing or invalid
 code. Remove the route first on rollback. Stop the replica to clear its RAM.
+
+### Native public lookup in the current source
+
+The named worker and the offline browser worker use the same route and
+baggage reducer. A caller transcript establishes a question before a tool
+can return facts. A corrected destination invalidates earlier work, while
+baggage retains its own revision. The standalone worker discards this state
+at shutdown. Only the local browser rehearsal also exercises the structured
+reasoning double and persistent graph. Tool delivery does not prove what a
+model spoke or what a listener heard.
+
+For a new offline build use the cached wheelhouse and the commands above
+with the clean current revision in place of the historical pin. This does
+not change an approved artifact or reopen a previous test window.
