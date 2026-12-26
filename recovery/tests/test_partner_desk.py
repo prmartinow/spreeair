@@ -35,7 +35,7 @@ def test_partner_desk(tmp_path, monkeypatch, scenario):
         "nachname": "Müller",
         "geburtsjahr": 1971,
         "wohnort": "Leipzig",
-        "ursprungsflug": "SPR 21",
+        "ursprungsflug": "spr- 21",
         "ziel": "MUC",
         "status": "GESTRANDET",
     }

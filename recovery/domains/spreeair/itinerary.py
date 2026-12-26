@@ -152,7 +152,8 @@ async def competition_options(record, spoken_flight, lang, current, acquire):
             trip = verified["passagier"]
             check(
                 trip["ziel"] == record.destination
-                and re.sub(r"[ -]", "", trip["ursprungsflug"]) == record.original
+                and re.sub(r"[ -]", "", trip["ursprungsflug"]).upper()
+                == record.original
             )
             check(trip.get("sonderstatus") != "UMNR")
             acquire(record)

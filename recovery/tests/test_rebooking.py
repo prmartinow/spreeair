@@ -52,7 +52,7 @@ def test_changes(case, tmp_path, monkeypatch):
         "wohnort": "Leipzig",
         "ziel": "MUC",
         "status": "GESTRANDET",
-        "ursprungsflug": "SPR 21",
+        "ursprungsflug": "spr- 21",
     }
     f = {
         "id": "F-23",

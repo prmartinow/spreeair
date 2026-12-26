@@ -98,7 +98,7 @@ async def prepare(api, role, number, language, operation):
     p = api._person
     if (
         p["ziel"] != role.destination
-        or re.sub(r"[ -]", "", p["ursprungsflug"]) != role.original
+        or re.sub(r"[ -]", "", p["ursprungsflug"]).upper() != role.original
         or p.get("sonderstatus") == "UMNR"
     ):
         return None
