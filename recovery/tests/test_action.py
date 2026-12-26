@@ -55,3 +55,47 @@ finally:DBOS.destroy()
         assert db.execute(
             "select count(*),count(distinct id) from attempts"
         ).fetchone() == (5, 5)
+
+
+def test_receipt_conflicts_survive_restart(tmp_path):
+    journal.setup(tmp_path)
+    try:
+        for index, (field, value) in enumerate(
+            [
+                ("ref", "another"),
+                ("result", "rejected"),
+                ("result", "pending"),
+                ("scope", "wrong-trip"),
+                ("terms", "{}"),
+            ]
+        ):
+            op = f"op{index}"
+            booking = {"kind": "flight", "booking": op}
+            row = journal.execute(tmp_path, op, op, booking)
+            assert row["state"] == "confirmed"
+            pinned = journal.pending(tmp_path, op)
+            with journal.connect(tmp_path / "authority") as db:
+                original = db.execute(
+                    "select * from receipts where id=?", (op,)
+                ).fetchone()
+                db.execute("delete from receipts where id=?", (op,))
+            assert journal.readback(tmp_path, op)["state"] == "unknown"
+            assert journal.pending(tmp_path, op) == pinned
+            with journal.connect(tmp_path / "authority") as db:
+                db.execute("insert into receipts values(?,?,?,?,?)", original)
+                db.execute(f"update receipts set {field}=? where id=?", (value, op))
+            assert journal.readback(tmp_path, op, persist=False)["state"] == "unknown"
+            assert journal.execute(tmp_path, op, op, booking)["ref"] is None
+            assert journal.pending(tmp_path, op) == pinned
+            with journal.connect(tmp_path / "authority") as db:
+                db.execute(
+                    "insert or replace into receipts values(?,?,?,?,?)", original
+                )
+    finally:
+        journal.DBOS.destroy()
+    journal.initialize_actions(tmp_path)
+    for index in range(5):
+        row = journal.readback(tmp_path, f"op{index}")
+        assert row["state"] == "unknown" and row["ref"] is None
+    with journal.connect(tmp_path / "authority") as db:
+        assert db.execute("select count(*) from attempts").fetchone() == (5,)
