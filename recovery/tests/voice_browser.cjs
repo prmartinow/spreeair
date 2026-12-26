@@ -68,6 +68,7 @@ const assert=require("node:assert/strict");
     await voice.click('[data-panel="directory"]');
     await voice.fill("#search",spoken?"Hoffmann":"Winter");
     await voice.locator("#rows button").first().click();
+    if(spoken)assert.match(await voice.textContent("#rows"),/Callback requested/);
     assert.match(await voice.textContent("#rows"),spoken?/Hannover/:/Bremen.*Kiel|Bremen.*SP102/);
     if(spoken)assert.match(await voice.textContent("#rows"),/Callback pending/);
     await voice.click("#miniMute");

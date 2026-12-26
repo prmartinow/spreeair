@@ -8,12 +8,13 @@ from adapters import journal
 from adapters.graph import Graph, Summaries
 from adapters.metrics import Intervals, Outbox
 from adapters.reason import Request, durable
-from app.adviser import Adviser
+from app.adviser import Adviser, planning_enabled
 from core.goals import Coordinator
 from core.playout import Playout
 from core.session import Denied, Idle, Sessions
 from domains.spreeair import itinerary
 from domains.spreeair import service as airline
+from domains.spreeair.assistance import baggage_only, service_request
 from domains.spreeair.cases import (
     ROLES,
     Challenge,
@@ -154,11 +155,24 @@ class Interaction:
                         changes=changes,
                     )
 
-                    if self.desk.current():
-                        self.adviser.start(result, self.lang, version)
+                    if self.desk.current() and version == self.adviser.version:
+                        if planning_enabled(self.adviser.model):
+                            result["planning_version"] = version
+                        else:
+                            self.adviser.start(result, self.lang, version)
                     return result
 
+                def plan(summary, inventory):
+                    if "planning_version" in summary:
+                        self.adviser.start(
+                            summary,
+                            self.lang,
+                            summary["planning_version"],
+                            inventory=inventory,
+                        )
+
                 self.desk.context = context
+                self.desk.plan = plan
 
     def check(self):
         if self.closed or time.monotonic() >= self.expires:
@@ -503,10 +517,21 @@ class Interaction:
         desk = self.desk
         self.delivery = None
         decision, self.decision = self.decision, None
+
         if self.change and not self.change.done():
+            if desk.record and not decision and desk.pending and baggage_only(text):
+                desk.changes["bags"] = True
+
+                async def baggage():
+                    await self.say(
+                        await desk.lookup("bags"),
+                        guard=lambda: desk.current() and self.lang == lang,
+                    )
+
+                self.spawn(baggage())
+                return
             self.change.cancel()
         number = selection(text) if rebooking_enabled() else None
-        from domains.spreeair.assistance import service_request
 
         action = service_request(text) if rebooking_enabled() else None
         if number and desk.record:

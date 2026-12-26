@@ -8,6 +8,18 @@ from spreeair.consent import requests_callback
 from .service import phrase
 
 
+def baggage_only(text):
+    return bool(
+        re.fullmatch(
+            r"(?:and |und )?(?:what about |how much |can i (?:bring|take) |was ist mit |wie ist es mit |darf ich )?"
+            r"(?:my |the |mein(?:em)? |dem |two |zwei |[12] )?(?:bags?|baggage|luggage|gepäck|koffer)"
+            r"(?: can i bring| darf ich mitnehmen| mitnehmen)?[?.! ]*",
+            text.strip(),
+            re.IGNORECASE,
+        )
+    )
+
+
 def preferences(text):
     text = text.casefold()
     changes = {}
@@ -21,7 +33,11 @@ def preferences(text):
         changes["day"] = "tomorrow"
     if re.search(r"\b(today|heute)\b", text):
         changes["day"] = "today"
-    if re.search(r"\b(either day|any day|egal welcher tag|beide tage)\b", text):
+    if re.search(
+        r"\b(either day|any day|today or tomorrow|tomorrow or today|"
+        r"egal welcher tag|beide tage|heute oder morgen|morgen oder heute)\b",
+        text,
+    ):
         changes["day"] = "either"
     if re.search(r"\b(not today|nicht heute|statt heute)\b", text):
         changes["day"] = "tomorrow"
@@ -93,93 +109,176 @@ def eligible_time(departure, goals):
     return not goals.get("before") or departure.strftime("%H:%M") < goals["before"]
 
 
-def advise(trip, result, goals, lang):
+def _departure(flight):
+    # Partner.fluege has already applied notices, passenger-specific seats and delay.
+    return datetime.strptime(flight["voraussichtlich"], "%d.%m.%Y %H:%M")
+
+
+def eligible_time_for_case(flight, goals, result):
+    departure = _departure(flight)
+    offset = (departure.date() - datetime.fromisoformat(result["heute"]).date()).days
+    day = goals.get("day", "either")
+    return (day == "either" or offset == int(day == "tomorrow")) and eligible_time(
+        departure, goals
+    )
+
+
+def _compare(trip, result, goals):
+    """Compare only this passenger's current approved airport and two-day inventory."""
+    today = datetime.fromisoformat(result["heute"]).date()
+    day = goals.get("day", "either")
+    for flight in sorted(result["fluege"], key=_departure):
+        departure = _departure(flight)
+        offset = (departure.date() - today).days
+        if (
+            flight["ziel"] != trip["ziel"]
+            or not re.fullmatch(r"SPR ?[0-9]{1,5}", flight["flugNr"])
+            or flight["stat"] not in ("DLY", "OK")
+            or flight["freiePlaetze"] <= 0
+            or offset not in (0, 1)
+        ):
+            raise ValueError("Invalid comparison inventory")
+        day_ok = day == "either" or offset == int(day == "tomorrow")
+        yield flight, departure, day_ok, eligible_time(departure, goals)
+
+
+def planning(trip, result, goals, flights):
+    """Closed projection. Never return dates, flight numbers or the caller's words."""
+    from spreeair.partner import DOMESTIC
+
+    first = _departure(flights[0]) if flights else None
+    other = [
+        when
+        for _, when, day_ok, time_ok in _compare(trip, result, goals)
+        if not (day_ok and time_ok)
+    ]
+    return {
+        "matches": ("none", "one", "many")[min(2, len(flights))],
+        "later": any(first is None or when > first for when in other),
+        "earlier": any(first is not None and when < first for when in other),
+        "rail": trip["ziel"] in DOMESTIC,
+    }
+
+
+def advise(trip, result, goals, lang, guided=False):
     from spreeair.partner import DOMESTIC
 
     def tr(en, de):
         return phrase(lang, en, de)
 
+    rows = list(_compare(trip, result, goals))
+    flights = [f for f, _, day_ok, time_ok in rows if day_ok and time_ok][:2]
     notes = []
-    if (
+    onward = (
         trip.get("anschlussInfo")
         or trip.get("sonderstatus") == "ANSCHLUSS"
         or goals.get("connection")
-    ):
+    )
+    if onward:
         notes.append(
             tr(
-                "The onward connection is not guaranteed. Ask for a specialist callback before changing flights.",
-                "Der Anschluss ist nicht gesichert. Bitte vor einer Umbuchung einen Rückruf anfordern.",
+                "Departure times cannot confirm your connection. Request a specialist callback before changing flights.",
+                "Abflugzeiten sichern keinen Anschluss. Bitte vor einer Umbuchung einen Rückruf anfordern.",
             )
         )
-    flights = result["fluege"]
     day = goals.get("day", "either")
     if day != "either":
-        today = datetime.fromisoformat(result["heute"]).date()
-        flights = [
-            f
-            for f in flights
-            if (
-                datetime.strptime(f["voraussichtlich"], "%d.%m.%Y %H:%M").date() - today
-            ).days
-            == int(day == "tomorrow")
-        ]
         notes.append(
             tr(
                 "Today only." if day == "today" else "Tomorrow only.",
                 "Nur heute." if day == "today" else "Nur morgen.",
             )
         )
-    same_day = bool(flights)
     if before := goals.get("before"):
-        flights = [
-            f
-            for f in flights
-            if eligible_time(
-                datetime.strptime(f["voraussichtlich"], "%d.%m.%Y %H:%M"), goals
-            )
-        ]
         notes.append(
             tr(
                 f"Departure before {before} Berlin time.",
                 f"Abflug vor {before} Uhr Berliner Zeit.",
             )
         )
-    if not flights:
-        if same_day and goals.get("before"):
+    if rows and not flights:
+        # Offer only the smallest viable relaxation. Never apply it silently.
+        if any(time_ok for _, _, _, time_ok in rows):
             notes.append(
                 tr(
-                    "No match. Say ‘any time’ to remove the departure limit.",
-                    "Kein Treffer. Mit „Uhrzeit egal“ die Zeitgrenze aufheben.",
+                    "No match. Another day works. May I check either day?",
+                    "Kein Treffer. Am anderen Tag geht es. Darf ich beide Tage prüfen?",
                 )
             )
-        elif result["fluege"]:
+        elif any(day_ok for _, _, day_ok, _ in rows):
             notes.append(
                 tr(
-                    "No match. Say ‘either day’ to widen the search.",
-                    "Kein Treffer. Mit „beide Tage“ die Suche erweitern.",
-                )
-            )
-        if trip["ziel"] in DOMESTIC:
-            notes.append(
-                tr(
-                    "Ask the service desk about rail instead. No voucher issued.",
-                    "Bitte den Service nach einer Bahnalternative fragen. Kein Gutschein ausgestellt.",
+                    "No match. Would you accept a later departure? Say ‘any time’ to lift the limit.",
+                    "Kein Treffer. Wäre ein späterer Abflug möglich? Mit „Uhrzeit egal“ entfällt die Grenze.",
                 )
             )
         else:
             notes.append(
                 tr(
-                    "Rail vouchers cover domestic routes only. A callback is possible.",
-                    "Bahngutscheine gelten nur im Inland. Ein Rückruf ist möglich.",
+                    "No match. Could you accept both a different day and a later departure?",
+                    "Kein Treffer. Wären ein anderer Tag und ein späterer Abflug möglich?",
                 )
             )
-    else:
+    today = datetime.fromisoformat(result["heute"]).date()
+    rail_first = trip["ziel"] == "FRA" and not any(
+        when.date() == today for _, when, _, _ in rows
+    )
+    if trip["ziel"] in DOMESTIC and (not flights or guided or rail_first or onward):
+        if rail_first:
+            notes.append(
+                tr(
+                    "No flight to Frankfurt today. Ask the desk about rail first.",
+                    "Heute kein Flug nach Frankfurt. Bitte zuerst die Bahn am Schalter prüfen lassen.",
+                )
+            )
+        else:
+            notes.append(
+                tr(
+                    "The desk can check rail instead. A voucher replaces the flight.",
+                    "Der Service kann die Bahn prüfen. Ein Gutschein ersetzt den Flug.",
+                )
+            )
+    elif not flights:
         notes.append(
             tr(
-                "The earliest eligible option comes first. Rebooking is free.",
-                "Die früheste passende Option steht zuerst. Die Umbuchung ist kostenlos.",
+                "Rail vouchers cover domestic routes only. A callback is possible.",
+                "Bahngutscheine gelten nur im Inland. Ein Rückruf ist möglich.",
             )
         )
+    if flights:
+        notes.append(tr("Rebooking is free.", "Die Umbuchung ist kostenlos."))
+        for f in flights:
+            if f["stat"] == "DLY":
+                delay = f["verspaetungMin"]
+                notes.append(
+                    tr(
+                        f"{f['flugNr']} is delayed by {delay} min, already included.",
+                        f"{f['flugNr']} hat {delay} Min. Verspätung, bereits eingerechnet.",
+                    )
+                )
+        if guided:
+            first = _departure(flights[0])
+            if len(flights) == 2:
+                gap = int((_departure(flights[1]) - first).total_seconds() // 60)
+                hours, minutes = divmod(gap, 60)
+                interval = f"{hours} h {minutes} min" if hours else f"{minutes} min"
+                notes.append(
+                    tr("Both depart together.", "Beide starten zeitgleich.")
+                    if not gap
+                    else tr(
+                        f"{flights[0]['flugNr']} leaves {interval} earlier than {flights[1]['flugNr']}.",
+                        f"{flights[0]['flugNr']} startet {interval} früher als {flights[1]['flugNr']}.",
+                    )
+                )
+            else:
+                notes.append(tr("One flight fits.", "Ein Flug passt."))
+            if not onward:
+                notes.append(
+                    tr(
+                        "Give the flight number to review a fresh offer.",
+                        "Nennen Sie die Flugnummer für ein aktuelles Angebot.",
+                    )
+                )
     if goals.get("complaint"):
         notes.append(
             tr(
@@ -187,4 +286,4 @@ def advise(trip, result, goals, lang):
                 "Der Service kann die Beschwerde per Rückruf prüfen.",
             )
         )
-    return flights[:2], " ".join(notes)
+    return flights, " ".join(notes)

@@ -25,6 +25,7 @@ MODELS = (
     LUNA,
 )
 PROMPT = "Choose the most useful next question for a stranded fictional passenger. Prioritize a risky connection, then unresolved concerns or restrictive timing. Return only one of the supplied choices, or none if no clarification is useful."
+PLAN_PROMPT = "Rank the next steps for a stranded fictional passenger. Respect all constraints. Address connection risk first, then feasible travel and unresolved needs. Earlier or later means asking before widening the search. Rail is an inquiry only. Return one to three distinct labels from choices in priority order, comma-separated without spaces, or none. Never authorize an action."
 QUESTIONS = {
     "connection": (
         "How much time do you need for the onward connection?",
@@ -49,6 +50,38 @@ QUESTIONS = {
 }
 
 
+STEPS = {
+    "first": (
+        "The first matching flight leaves earliest. Review its terms before deciding.",
+        "Prüfen Sie den ersten passenden Abflug.",
+    ),
+    "compare": (
+        "Compare the two departure times before choosing.",
+        "Vergleichen Sie vor der Wahl beide Abflugzeiten.",
+    ),
+    "earlier": (
+        "Would you change your constraints to leave earlier?",
+        "Wären Sie für einen früheren Abflug flexibel?",
+    ),
+    "later": (
+        "May I widen the search beyond your time or day preference?",
+        "Darf ich auch außerhalb Ihrer Zeit- oder Tagesvorgabe suchen?",
+    ),
+    "rail": (
+        "Ask the service desk about rail availability.",
+        "Fragen Sie beim Service nach der Bahnverbindung.",
+    ),
+}
+
+
+def planning_enabled(model):
+    return bool(
+        model
+        and model in MODELS
+        and model in os.getenv("SPREEAIR_PLANNERS", "").split(",")
+    )
+
+
 def socket(model):
     return "/reasoning/omnigent.sock" if model == LUNA else "/reasoning/bifrost.sock"
 
@@ -71,7 +104,7 @@ def selected(value):
     return value
 
 
-def project(reply):
+def project(reply, inventory=None):
     goals = reply.get("goals")
     if (
         reply.get("state") != "context"
@@ -98,14 +131,47 @@ def project(reply):
     facts["choices"] = [
         key for key, active in zip(QUESTIONS, flags, strict=True) if active
     ]
+    if inventory is not None:
+        if (
+            not isinstance(inventory, dict)
+            or set(inventory) != {"matches", "later", "rail", "earlier"}
+            or inventory["matches"] not in ("none", "one", "many")
+            or any(type(inventory[k]) is not bool for k in ("later", "rail", "earlier"))
+        ):
+            return None
+        choices = facts.pop("choices")
+        for key in ("matches", "later", "rail", "earlier"):
+            facts[key] = inventory[key]
+        if facts["matches"] != "none":
+            choices.append("first")
+        if facts["matches"] == "many":
+            choices.append("compare")
+        choices.extend(k for k in ("earlier", "later", "rail") if facts[k])
+        facts["choices"] = choices
     return facts if facts["choices"] else None
+
+
+def recommendations(answer, facts):
+    if answer == "none":
+        return []
+    labels = answer.split(",")
+    if (
+        not 1 <= len(labels) <= (3 if "matches" in facts else 1)
+        or len(set(labels)) != len(labels)
+        or not set(labels) <= set(facts["choices"])
+    ):
+        raise ValueError("Invalid advice")
+    return labels
 
 
 async def choose(model, facts):
     payload = {
         "model": model,
         "messages": [
-            {"role": "system", "content": PROMPT},
+            {
+                "role": "system",
+                "content": PLAN_PROMPT if "matches" in facts else PROMPT,
+            },
             {"role": "user", "content": json.dumps(facts, separators=(",", ":"))},
         ],
         "stream": False,
@@ -136,7 +202,7 @@ async def choose(model, facts):
     result = json.loads(raw)
     (item,) = result["choices"]
     msg = item["message"]
-    answer = msg["content"].strip()
+    answer = msg["content"] if "matches" in facts else msg["content"].strip()
     if (
         result["model"] != model
         or item["finish_reason"] != "stop"
@@ -144,9 +210,9 @@ async def choose(model, facts):
         or msg.get("tool_calls")
         or msg.get("function_call")
         or msg.get("refusal")
-        or answer not in [*facts["choices"], "none"]
     ):
         raise ValueError()
+    recommendations(answer, facts)
     return answer
 
 
@@ -167,10 +233,12 @@ class Adviser:
             self.task.cancel()
             self.task = None
 
-    def start(self, reply, lang, version, publish=None):
+    def start(self, reply, lang, version, publish=None, *, inventory=None):
         if not self.model or self.version != version:
             return
-        facts = project(reply)
+        if planning_enabled(self.model) != (inventory is not None):
+            return
+        facts = project(reply, inventory)
         if not facts or self.model not in available():
             return
         key = json.dumps(facts)
@@ -183,11 +251,18 @@ class Adviser:
         t = time.monotonic()
         try:
             label = await choose(self.model, facts)
-            question = (
-                phrase(lang, *QUESTIONS[label])
-                if label != "none"
-                else phrase(lang, "No additional question.", "Keine weitere Frage.")
-            )
+            approved = recommendations(label, facts)
+            # A request to review a connection takes precedence over a simple
+            # flight recommendation. External labels never relax a constraint.
+            if "matches" in facts and facts["connection"] and approved:
+                approved = [
+                    "connection",
+                    *[k for k in approved if k not in ("connection", "first")][:2],
+                ]
+            actions = QUESTIONS | STEPS
+            question = " ".join(
+                phrase(lang, *actions[action]) for action in approved
+            ) or phrase(lang, "No additional question.", "Keine weitere Frage.")
         except (
             httpx.HTTPError,
             OSError,
@@ -198,6 +273,7 @@ class Adviser:
             ValueError,
             RecursionError,
         ):
+            approved = []
             question = phrase(
                 lang,
                 "Unavailable. Local checks continue.",
@@ -213,3 +289,5 @@ class Adviser:
                 await publish(self.note)
             except (ConnectionError, RuntimeError):
                 return
+        if self.version == version and approved:
+            return question

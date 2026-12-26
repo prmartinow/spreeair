@@ -18,6 +18,7 @@ from adapters import journal
 from app import adviser
 from app.runtime import Runtime
 from core.session import Denied
+from domains.spreeair.cases import ROLES, competition_enabled, rebooking_enabled
 
 HERE = Path(__file__).resolve().parents[1]
 ASSETS = {
@@ -133,17 +134,11 @@ def build(root, password, *, native_factory=None, demo=False, browser_voice=None
                 attempts.append(now)
                 raise Denied()
             info = {"page": admit(), "generation": 0}
-            if demo:
-                from domains.spreeair.cases import (
-                    competition_enabled,
-                    rebooking_enabled,
-                )
-
-                if competition_enabled():
-                    info["competition"] = True
-                    info["rebook"] = rebooking_enabled()
-                    if info["rebook"] and (models := adviser.available()):
-                        info["advisers"] = models
+            if demo and competition_enabled():
+                info["competition"] = True
+                info["rebook"] = rebooking_enabled()
+                if info["rebook"] and (models := adviser.available()):
+                    info["advisers"] = models
             if browser_voice and browser_voice.available():
                 info["voice"] = browser_voice.profile
             return web.json_response(info)
@@ -181,7 +176,45 @@ def build(root, password, *, native_factory=None, demo=False, browser_voice=None
                 raise Denied()
             call = instance.pages.get(page, gen)
             if op == "directory":
-                return web.json_response(instance.directory())
+                rows = instance.directory()
+                if demo and rebooking_enabled():
+                    from app import rebooking
+
+                    async def history(role, row):
+                        try:
+                            async with asyncio.timeout(0.75):
+                                reply = await rebooking.ask(
+                                    "directory",
+                                    "en",
+                                    role=role.subject,
+                                    number="history",
+                                )
+                            if reply.get("state") == "history":
+                                row["history"] = [
+                                    {"at": h["at"], "change": h["change"]}
+                                    for h in reply["history"]
+                                    if type(h["at"]) is int
+                                    and h["change"]
+                                    in (
+                                        "booking_confirmed",
+                                        "booking_pending",
+                                        "booking_unknown",
+                                        "booking_rejected",
+                                        "callback_requested",
+                                        "callback_pending",
+                                        "callback_unknown",
+                                        "callback_rejected",
+                                    )
+                                ]
+                            else:
+                                row["unavailable"] = True
+                        except (TimeoutError, KeyError, ValueError, TypeError, OSError):
+                            row["unavailable"] = True
+
+                    await asyncio.gather(
+                        *(history(r, row) for r, row in zip(ROLES, rows, strict=True))
+                    )
+                return web.json_response(rows)
             x = instance.active.get(page)
             if op in ("end", "logout"):
                 instance.pages.end(call, logout=op == "logout")

@@ -174,7 +174,7 @@ class PreviewAgent(ReadOnlyAgent):
             "on the first question and after each identification answer. Ask only for the missing fictional "
             "details from the Passengers tab. Never guess or suggest an identity. Never request real data. "
             "Use only tool results. Explain connection risks and recommend the best option briefly. "
-            "Answer baggage separately."
+            "Answer baggage separately. When comparing flights, use adjusted local times, honor hard limits, and ask before widening them. Never infer that a connection works from departure alone. "
             + (
                 " Call booking_options for a specialist, a callback request, callback status, resuming a case, "
                 "a booking status, day or departure preference. Use 'departure before HH:MM' or 'Abflug vor HH:MM' for Berlin time. Never promise arrival or baggage allowance. For a handoff ask the caller to say Callback or Rückruf. "
@@ -290,6 +290,10 @@ class NativeSession:
             self.emit("speech_start", None)
         elif self.valid() and ev.new_state == "away":
             self.emit("quiet", None)
+        elif (
+            self.valid() and ev.new_state == "listening" and ev.old_state == "speaking"
+        ):
+            self.emit("audio_state", "caller_end")
 
     def _item(self, ev):
         if (

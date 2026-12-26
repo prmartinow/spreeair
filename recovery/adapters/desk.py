@@ -72,7 +72,7 @@ class VoiceDesk(PublicLookup):
         self.challenge = Challenge(ROLES if self.competition else PEOPLE)
         self.record = None
         self.closed = False
-        self.context = None
+        self.context = self.plan = None
         self.changes = {}
         self.guided = False
         self.revision = 0
@@ -113,7 +113,9 @@ class VoiceDesk(PublicLookup):
         if self.competition:
             self.changes.update(assistance.preferences(text))
             if re.search(
-                r"\b(slowly|explain|details|langsam|erklären|genauer)\b", text, re.IGNORECASE
+                r"\b(slowly|explain|details|langsam|erklären|genauer)\b",
+                text,
+                re.IGNORECASE,
             ):
                 self.guided = True
             if re.search(r"\b(briefly|short|kurz)\b", text, re.IGNORECASE):
@@ -151,7 +153,7 @@ class VoiceDesk(PublicLookup):
                 or years - {p.year}
                 or flights - {p.original}
                 or re.search(
-                    r"\b(other passenger|someone else|anderer passagier|nicht ich|not me|child|kind|guardian|compare|vergleiche)\b",
+                    r"\b(other passenger|someone else|anderer passagier|nicht ich|not me|child|kind|guardian|compare(?! (?:my |the )?(?:flights|departures|options)\b)|vergleiche(?! (?:meine |die )?(?:flüge|abflüge|optionen)\b))\b",
                     words,
                 )
                 or (
@@ -225,6 +227,7 @@ class VoiceDesk(PublicLookup):
                     self.context,
                     dict(self.changes),
                     self.guided,
+                    self.plan,
                 )
                 return result if valid() else SUPERSEDED
             call = SimpleNamespace(

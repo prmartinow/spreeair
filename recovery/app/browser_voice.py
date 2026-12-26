@@ -12,7 +12,7 @@ import aiohttp
 from aiohttp import web
 
 from app import rebooking
-from app.adviser import Adviser, available
+from app.adviser import Adviser, available, planning_enabled
 from app.demo import HOST
 from core.playout import Playout
 from core.session import Denied
@@ -32,6 +32,8 @@ class VoiceOffer:
 
     def __init__(self, ws, sids, lang, valid, model=""):
         self.adviser = Adviser(model)
+        self.context = None
+        self.idle = False
         self.ws, self.sids, self.lang, self.valid = ws, list(sids), lang, valid
         self.session = secrets.token_hex(16)
         self.playout = Playout()
@@ -55,6 +57,37 @@ class VoiceOffer:
             or data.pop("lang", None) != self.lang
         ):
             raise web.HTTPForbidden()
+        # Only attach coarse inventory to an unused, verified context from this call.
+        if set(data) == {"plan", "version"}:
+            if (
+                not self.context
+                or type(data["version"]) is not int
+                or data["version"] != self.adviser.version
+                or self.busy
+                or self.pending
+                or self.ready
+                or not planning_enabled(self.adviser.model)
+            ):
+                raise web.HTTPForbidden()
+            context, self.context = self.context, None
+            self.adviser.start(
+                context, self.lang, data["version"], self.advice, inventory=data["plan"]
+            )
+            task = self.adviser.task
+            if task:
+                try:
+                    note = await asyncio.shield(task)
+                except asyncio.CancelledError:
+                    if not task.cancelled():
+                        raise
+                else:
+                    if (
+                        self.valid()
+                        and self.adviser.version == data["version"]
+                        and note
+                    ):
+                        return {"guidance": note}
+            return {}
         # Observations share this call's private transport. They cannot acknowledge
         # playout, answer an offer or interfere with a pending transaction.
         if set(data) == {"event", "value"}:
@@ -77,7 +110,10 @@ class VoiceOffer:
                 or len(data["value"]) > 1200
             ):
                 raise web.HTTPForbidden()
+            if data["event"] == "audio" and data["value"] in ("speech", "speaking"):
+                self.idle = False
             if data["event"] == "audio" and data["value"] == "speech":
+                self.context = None
                 self.adviser.clear()
             await self.ws.send_json(data)
             return {"received": True}
@@ -86,6 +122,15 @@ class VoiceOffer:
             "resume",
             "interrupt",
         ):
+            if data["signal"] == "quiet":
+                if self.busy or (self.adviser.task and not self.adviser.task.done()):
+                    return {"received": False}
+                if self.idle:
+                    # Backstop if a suspended browser never processed the first idle event.
+                    await self.ws.close()
+                    return {"received": True}
+            self.idle = data["signal"] == "quiet"
+            self.context = None
             self.adviser.clear()
             if data["signal"] == "interrupt":
                 self.playout.clear()
@@ -135,15 +180,25 @@ class VoiceOffer:
             ):
                 args = {"operation": ready["operation"], "text": data["text"]}
             elif set(data) in ({"role", "number"}, {"role", "number", "changes"}):
+                if data["number"] == "history":
+                    raise web.HTTPForbidden()
                 args = data
             else:
                 raise web.HTTPForbidden()
             self.adviser.clear()
+            self.context = None
             version = self.adviser.version
             result = await rebooking.ask(self.session, self.lang, **args)
             if not self.valid():
                 raise web.HTTPForbidden()
             if args.get("number") == "context":
+                if (
+                    planning_enabled(self.adviser.model)
+                    and result.get("state") == "context"
+                    and version == self.adviser.version
+                ):
+                    self.context = result
+                    return dict(result, planning_version=version)
                 self.adviser.start(result, self.lang, version, self.advice)
                 return result
             if result["state"] == "offer":

@@ -506,3 +506,39 @@ The private POST /v1/chat/completions has a fixed instruction, structured user f
 no tools and max_tokens 96. Only an eligible exact label in one completed answer for the requested
 model is rendered, using local English or German wording. The 15-second adviser timeout never
 limits calls. Omit the setting and remove mounts to return to local checks. Leave prior holds intact.
+
+## Integrated case guidance, recovery and handoff
+
+Upgrade the web and private booking agent together from the same chat image
+and the dedicated Opal worker from the same commit. Preserve both journals,
+case storage, role locks, SID checks, web-only adviser sockets, consent, real
+credential validity and prepaid metering. No new grants or public endpoints.
+The agent adds a directory index beside existing operations. Only newly
+indexed fictional requests appear as timestamp and outcome in Passengers.
+Historic rows without an index stay untouched. An unfinished offer is checked
+again against current eligibility and departure. Consent never carries over.
+A callback receipt still means requested unless an actual slot is assigned.
+
+Local comparison checks adjusted departures, seats, requested day and time,
+connection concerns and when to ask about rail. Try “Compare my flights in
+detail” or “Vergleiche meine Flüge genauer”. A baggage question can arrive
+while the options are being checked. The Developer timing measures receipt of
+the end-of-speech event to estimated audible playout, including queued audio.
+This does not measure comprehension or the first useful answer.
+
+For each v2-ready private service only, add its exact approved model IDs to
+SPREEAIR_PLANNERS on web, a comma-separated subset of SPREEAIR_ADVISERS.
+Leave it unset until the corresponding owner confirms the ranked contract in
+app/adviser.py. Other enabled advisers keep the original interface. A verified
+case and eligible flight search supply only categorical inventory and constraints.
+The chosen model ranks up to three permitted steps. The app renders fixed text,
+which Opal can use at a free turn. No arbitrary model text reaches speech or
+a booking tool. Withdrawing the planner setting restores the prior contract.
+
+Ten idle seconds in spoken preview release the browser mic, audio and WSS.
+Active investigation, playback or confirmation defers idle release. The web
+server closes a lingering idle session at the next idle event. Verify issuer
+and provider shutdown independently. Resume Opal requires a new click, consent,
+valid funding and reverification. No automatic reconnect. Keep the existing
+cooldown and all liabilities. Roll back the images together with the prior
+adviser settings and retain both the additive index and all journal rows.

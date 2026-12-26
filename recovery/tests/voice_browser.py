@@ -35,7 +35,12 @@ async def exercise_offer(ready, rendered, offered, audible):
         await send(event="caller", value="<b>fictional caller</b>")
         await send(event="goals", value="MUC · bags")
         await send(event="case", value="SPR81 · Callback pending")
-        await send(role="role2", number="context")
+        ctx = await send(role="role2", number="context")
+        plan = await send(
+            plan={"matches": "many", "later": False, "rail": False, "earlier": False},
+            version=ctx["planning_version"],
+        )
+        assert "Compare" in plan["guidance"]
         await rendered.wait()
         offer = await send(role="role2", number="SPR23")
         # Model the worker finishing its readback only after audible offer frames.
@@ -98,15 +103,25 @@ async def run(root):
         browser_voice.DESK = str(root / "voice.sock")
 
         os.environ["SPREEAIR_ADVISERS"] = adviser.LUNA
+        os.environ["SPREEAIR_PLANNERS"] = adviser.LUNA
         adviser.socket = lambda model: browser_voice.DESK
 
         async def choose(model, facts):
-            assert model == adviser.LUNA and facts["choices"] == ["baggage"]
-            return "baggage"
+            assert model == adviser.LUNA and facts["choices"] == [
+                "baggage",
+                "first",
+                "compare",
+            ]
+            return "compare,baggage"
 
         adviser.choose = choose
 
         async def ask(session, lang, **data):
+            if data.get("number") == "history":
+                return {
+                    "state": "history",
+                    "history": [{"at": 1798323663, "change": "callback_requested"}],
+                }
             if data.get("number") == "context":
                 return {
                     "state": "context",

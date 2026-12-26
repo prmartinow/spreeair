@@ -15,27 +15,39 @@ const controller={started:false,muted:false,stop:()=>end(finished),mute:()=>{
   $("hint").textContent=controller.muted?tr("Muted","Stumm"):tr("Microphone on","Mikrofon an");
   log("Microphone",controller.muted?"off":"on");
 }};
-let sent=0,received=0,offer="",voiced=0,clearOffer;
+let sent=0,received=0,offer="",voiced=0,clearOffer,audibleThrough=0,callerEnded=null;
 const queued=new Set();
 function booking(data){
   const msg=JSON.parse(data);
   if(msg.event && typeof msg.value==="string"){
+    if(msg.event==="audio"){
+      if(msg.value==="speech")callerEnded=null;
+      if(msg.value==="caller_end")callerEnded=performance.now();
+    }
     log(msg.event,msg.value);
     return;
   }
   if(msg.signal){
+    // Authenticated LiveKit away event. The stream can include continuous silence.
+    // Leave active terms and queued audible speech alone.
+    if(msg.signal==="quiet"){
+      if(offer||audio.currentTime<audibleThrough)return;
+      return end(tr(
+        "Paused after 10 seconds of inactivity. Resume with fresh consent and verify your test passenger again.",
+        "Nach 10 Sekunden Inaktivität pausiert. Zum Fortsetzen erneut zustimmen und die Testperson bestätigen."
+      ),true);
+    }
     if(msg.signal==="interrupt"){
       for(const frame of queued)frame.stop();
       queued.clear();
-      next=audio.currentTime;
+      next=audio.currentTime; audibleThrough=0;
+      callerEnded=null;
       offer=""; voiced=0;
       clearTimeout(clearOffer);
       state.textContent=tr("Listening. Ask again for any interrupted offer.","Ich höre zu. Unterbrochene Angebote bitte erneut anfordern.");
     }
-    $("hint").textContent=controller.muted?tr("Muted","Stumm"):msg.signal==="quiet"?
-      tr("Still using credit. Speak to continue or end the call and verify again later.","Verbraucht weiter Guthaben. Weitersprechen oder auflegen und später neu identifizieren."):
-      tr("Microphone on","Mikrofon an");
-    log("Opal",({quiet:tr("Quiet","Pause"),resume:tr("Resumed","Fortgesetzt"),interrupt:tr("Interrupted","Unterbrochen")})[msg.signal]);
+    $("hint").textContent=controller.muted?tr("Muted","Stumm"):tr("Microphone on","Mikrofon an");
+    log("Opal",({resume:tr("Resumed","Fortgesetzt"),interrupt:tr("Interrupted","Unterbrochen")})[msg.signal]);
     return;
   }
   if(msg.offer||msg.outcome){
@@ -69,7 +81,7 @@ $("voiceMute").onclick=controller.mute;
 $("terms").textContent=(preview?
   tr("Use fictional details only. The call ends when credit or access runs out. ","Nur fiktive Angaben. Das Gespräch endet, wenn das Guthaben aufgebraucht ist oder der Zugang abläuft. "):
   tr("Up to 10 seconds. Fictional details only. ","Maximal 10 Sekunden. Nur fiktive Angaben. "))+
-  (spoken?tr("Spoken confirmation changes the test booking or requests a fictional callback. Case preferences survive logout. Live captions appear in Developer during this call. ","Eine mündliche Bestätigung ändert die Testbuchung oder fordert einen fiktiven Rückruf an. Fallwünsche bleiben nach der Abmeldung gespeichert. Live-Text steht während des Anrufs unter Entwickler. "):tr("No bookings. ","Keine Buchungen. "))+
+  (spoken?tr("After 10 seconds of inactivity, the call disconnects. Spoken confirmation changes the test booking or requests a fictional callback. Case preferences survive logout. Live captions appear in Developer during this call. ","Nach 10 Sekunden Inaktivität endet die Verbindung. Eine mündliche Bestätigung ändert die Testbuchung oder fordert einen fiktiven Rückruf an. Fallwünsche bleiben nach der Abmeldung gespeichert. Live-Text steht während des Anrufs unter Entwickler. "):tr("No bookings. ","Keine Buchungen. "))+
   (preview?tr("Deepslate records and stores Opal preview sessions for evaluation and training.","Deepslate zeichnet Opal-Vorschaugespräche zur Auswertung und zum Training auf und speichert sie."):
   tr("Simulated Opal audio. No external provider.","Simulierte Opal-Antwort. Kein externer Dienst."));
 $("accept").textContent=preview?tr("I agree to microphone use and recording for these purposes.","Ich stimme der Mikrofonnutzung und der Aufzeichnung für diese Zwecke zu."):
@@ -79,7 +91,7 @@ stop.textContent=tr("End call","Auflegen");
 const failed=tr("Voice unavailable.","Sprachtest nicht verfügbar.");
 const finished=tr("Call ended.","Gespräch beendet.");
 let audio, socket, stream, deadline, timer, tick, capture, ended=false, next=0;
-function end(reason){
+function end(reason,paused=false){
   if(ended)return;
   ended=true;
   clearTimeout(timer);
@@ -91,7 +103,7 @@ function end(reason){
   socket?.close();
   audio?.close();
   stop.hidden=true;
-  finish(reason);
+  finish(reason,paused);
 }
 
 const waitForConsent=setTimeout(()=>end(tr("Call invitation expired. Select Call Opal to start again.","Anrufeinladung abgelaufen. Wähle erneut Opal anrufen.")),85000);
@@ -181,7 +193,18 @@ talk.onclick=async()=>{
       frame.onended=()=>queued.delete(frame);
       frame.start(next);
       next+=0.02;
-      if(offer&&samples.some(v=>Math.abs(v)>300))voiced++;
+      if(samples.some(v=>Math.abs(v)>300)){
+        audibleThrough=next+(audio.outputLatency||0);
+        // Browser estimate from the received end-of-speech event to planned
+        // first audible output. This does not measure comprehension or quality.
+        if(callerEnded!==null&&audio.state==="running"){
+          const delay=Math.max(0,audibleThrough-0.02-audio.currentTime);
+          const elapsed=performance.now()-callerEnded+delay*1000;
+          log("reply_audio",tr("Estimated response audio","Geschätzte Audioantwort")+" · "+Math.round(elapsed)+" ms");
+          callerEnded=null;
+        }
+        if(offer)voiced++;
+      }
     };
   }catch(e){
     end(e.name==="NotAllowedError"?tr("Microphone blocked. No call started.","Mikrofon gesperrt. Kein Anruf gestartet."):failed);

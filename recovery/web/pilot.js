@@ -26,6 +26,12 @@ let page="", generation=0, current=null, directory=[], index=0, panel="hotline";
 const opened = new Set(), scroll = new Map();
 const wave=$("wave"),pen=wave.getContext("2d");
 const labels={
+  caller_end:["Caller finished","Sprechende"],reply_audio:["First reply audio (estimate)","Erstes Antwortaudio (Schätzung)"],
+  booking_confirmed:["Rebooking confirmed","Umbuchung bestätigt"],booking_pending:["Rebooking pending","Umbuchung ausstehend"],
+  booking_unknown:["Rebooking needs review","Umbuchung prüfen"],booking_rejected:["Rebooking declined","Umbuchung abgelehnt"],
+  callback_requested:["Callback requested · no assigned time","Rückruf angefragt · kein Termin"],
+  callback_pending:["Callback pending","Rückruf ausstehend"],callback_unknown:["Callback needs review","Rückruf prüfen"],
+  callback_rejected:["Callback declined","Rückruf abgelehnt"],
   audio:["Audio","Audio"],speaking:["Opal speaking","Opal spricht"],listening:["Listening","Hört zu"],speech:["Caller speaking","Anrufer spricht"],
   investigation:["Checking","Prüfung"],case:["Verified case","Geprüfter Fall"],goals:["Current goals","Aktuelle Ziele"],
   latency:["Tool duration","Werkzeugdauer"],suggestion:["Proactive advice","Aktiver Hinweis"],offer:["Awaiting approval","Bestätigung ausstehend"],
@@ -150,6 +156,10 @@ function renderTable(){
     if(!opened.has(r.flight))continue;
     const sub=node("tr",""),details=node("td","");details.colSpan=3;
     if(competition){
+      details.append(node("strong",tr("Test activity","Testverlauf")));
+      if(r.unavailable)details.append(node("p",tr("History unavailable","Verlauf nicht verfügbar")));
+      else if(!r.history.length)details.append(node("p",tr("No recent requests","Keine neuen Anfragen")));
+      for(const h of r.history)details.append(node("p",new Date(h.at*1000).toLocaleString(document.documentElement.lang)+" · "+label(h.change)));
       if(caseNote.startsWith(r.flight+" · "))details.append(node("p",label("case")+" · "+caseNote));
       details.append(node("strong",r.year+" · "+r.city),node("p",tr("Use these fictional details in chat or voice to check current flights.","Nenne diese fiktiven Daten im Chat oder am Telefon für aktuelle Flugauskünfte.")));
     }else{
@@ -363,6 +373,7 @@ $("openVoice").onclick=()=>{
 function clearPage(){
   desk?.stop();
   $("openVoice").hidden=true;
+  $("openVoice").textContent=tr("Call Opal","Opal anrufen");
   advisers();
   page="";generation=0;directory=[];index=0;opened.clear();scroll.clear();
   $("rows").replaceChildren();$("search").value="";$("sort").value="name";
@@ -466,7 +477,7 @@ async function openDesk(data){
     originals.set(target,[...target.childNodes]);
     target.replaceChildren(value);
   }
-  function finish(reason){
+  function finish(reason,paused=false){
     if(desk)cancelAnimationFrame(desk.animation);
     desk=null;
     for(const [target,children] of originals)target.replaceChildren(...children);
@@ -476,6 +487,11 @@ async function openDesk(data){
     $("openVoice").hidden=false;
     $("language").disabled=false;
     reset();
+    if(paused && savedPage===page){
+      show("hotline");
+      $("openVoice").textContent=tr("Resume Opal","Opal fortsetzen");
+      $("adviser").value=data.adviser||"";
+    }
     $("fault").textContent=reason;
   }
   try{
@@ -524,7 +540,7 @@ async function openDesk(data){
         if(panel==="directory")renderTable();
       }
       if(kind==="goals")$("goals").textContent=label("goals")+" · "+value;
-      if(kind==="latency")timing.textContent=value;
+      if(kind==="latency"||kind==="reply_audio")timing.textContent=label(kind)+" · "+value;
       if(kind==="WSS" || kind==="Opal")status.textContent=value;
       if(kind==="receipt" && caseNote){
         caseNote=caseNote.split(" · ")[0]+" · "+value;

@@ -136,6 +136,7 @@ async def competition_options(
     context=None,
     changes=None,
     guided=False,
+    plan=None,
 ):
     """Reuse the partner's verification, notices, seat and Berlin-time policies."""
     import asyncio
@@ -186,7 +187,7 @@ async def competition_options(
                     "Bereits umgebucht. Nichts geändert.",
                 ) + (" " + resume if resume else "")
             check(status == "GESTRANDET" and not trip.get("aktuellerFlug"))
-            from .assistance import advise
+            from .assistance import advise, eligible_time_for_case, planning
 
             # A second, independently verified read can run alongside inventory.
             if context:
@@ -205,12 +206,29 @@ async def competition_options(
             else:
                 result = await api.fluege()
             check(result["status"] == "ok" and result.get("regelversion") == "v3")
-            flights, notes = advise(trip, result, goals, lang)
+            flights, notes = advise(trip, result, goals, lang, guided=guided)
             if resume:
                 notes = resume + " " + notes
             if context and summary.get("question"):
                 old = summary["question"]
-                if any(f["flugNr"].replace(" ", "") == old for f in flights):
+                check(re.fullmatch(r"SPR[0-9]{1,5}", old))
+                previous = summary.get("previous_departure")
+                same = [
+                    f for f in result["fluege"] if f["flugNr"].replace(" ", "") == old
+                ]
+                if len(same) != 1 or not eligible_time_for_case(same[0], goals, result):
+                    notes += " " + phrase(
+                        lang,
+                        f"{old} is no longer a verified match. Please choose again.",
+                        f"{old} passt derzeit nicht sicher. Bitte neu auswählen.",
+                    )
+                else:
+                    if previous and same[0]["voraussichtlich"] != previous:
+                        notes += " " + phrase(
+                            lang,
+                            f"The departure time for {old} has changed.",
+                            f"Die Abflugzeit für {old} hat sich geändert.",
+                        )
                     notes += " " + phrase(
                         lang,
                         f"To revisit {old}, request a fresh offer.",
@@ -222,17 +240,13 @@ async def competition_options(
                     "Baggage allowance unverified. A specialist can check it by callback.",
                     "Freigepäck ungeklärt. Der Service kann es per Rückruf prüfen.",
                 )
-            if guided and flights:
-                notes += " " + phrase(
-                    lang,
-                    "Only seats for your destination today or tomorrow count. Pick a flight number, then review the offer.",
-                    "Nur Plätze zu Ihrem Ziel heute oder morgen zählen. Wählen Sie eine Flugnummer und prüfen Sie das Angebot.",
-                )
             for f in flights:
                 check(
                     f["ziel"] == record.destination
                     and re.fullmatch(r"SPR ?\d{1,5}", f["flugNr"])
                 )
+            if plan and context and current():
+                plan(summary, planning(trip, result, goals, flights))
             options = ", ".join(
                 f"{f['flugNr']} · {f['voraussichtlich']}" for f in flights
             )

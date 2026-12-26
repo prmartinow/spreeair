@@ -9,7 +9,7 @@ from spreeair.consent import asks_about, clear_consent
 
 from adapters.desk import VoiceDesk
 from adapters.public import SUPERSEDED
-from domains.spreeair.assistance import preferences, service_request
+from domains.spreeair.assistance import baggage_only, preferences, service_request
 from domains.spreeair.cases import selection
 from domains.spreeair.service import phrase
 
@@ -23,6 +23,11 @@ class SpokenDesk(VoiceDesk):
         super().__init__(current, language=language)
         self.sids = sids
         self.context = self.recall
+        self.plan = self.request_plan
+        self.planner = None
+        self.guidance = ""
+        self.offer_until = 0
+        self.turn_pending = False
         self.signals = set()
         self.quiet = False
         self.talking = False
@@ -60,11 +65,81 @@ class SpokenDesk(VoiceDesk):
             except (TimeoutError, httpx.HTTPError, ValueError, OSError):
                 pass  # The private inspector is best effort. Never replay a turn.
 
-    def supersede(self):
-        for task in (self.investigation, self.nudge):
+    def reset_idle(self):
+        if reset := getattr(self.session, "reset_away_timer", None):
+            reset()
+
+    def request_plan(self, summary, inventory):
+        if (
+            "planning_version" not in summary
+            or not self.claim
+            or not self.session
+            or self.turn_pending
+        ):
+            return
+        if self.planner:
+            self.planner.cancel()
+        self.planner = asyncio.create_task(
+            self.guide(summary["planning_version"], inventory, self.revision)
+        )
+
+    async def guide(self, version, inventory, rev):
+        try:
+            result = await self.exchange({"plan": inventory, "version": version})
+            if (
+                self.current()
+                and self.claim
+                and rev == self.revision
+                and not self.turn_pending
+                and not (self.request or self.offer or self.inflight)
+                and result.get("guidance")
+            ):
+                # The web process returns locally rendered, validated action labels only.
+                self.guidance = result["guidance"]
+                self.reset_idle()
+                async with asyncio.timeout(8):
+                    await self.replied.wait()
+                    if self.nudge:
+                        await asyncio.shield(self.nudge)
+                    await self.session.wait_for_idle()
+                    if (
+                        self.guidance
+                        and self.current()
+                        and self.claim
+                        and rev == self.revision
+                        and not (
+                            self.turn_pending
+                            or self.quiet
+                            or self.talking
+                            or self.offer
+                            or self.inflight
+                            or self.request
+                        )
+                        and self.session.user_state
+                        == self.session.agent_state
+                        == "listening"
+                        and self.session.current_speech is None
+                    ):
+                        text, self.guidance = self.guidance, ""
+                        self.suggestion = self.session.say(
+                            text, allow_interruptions=True
+                        )
+                        self.event("suggestion", text)
+        except (TimeoutError, RuntimeError, httpx.HTTPError, ValueError, OSError):
+            pass
+
+    def supersede(self, *, retain_read=False):
+        for task in (
+            None if retain_read else self.investigation,
+            self.nudge,
+            self.planner,
+        ):
             if task and not task.done():
                 task.cancel()
-        self.investigation = self.nudge = None
+        if not retain_read:
+            self.investigation = None
+        self.planner = self.nudge = None
+        self.guidance = ""
         self.replied.clear()
         if self.suggestion and not self.suggestion.done():
             self.suggestion.interrupt()
@@ -78,8 +153,15 @@ class SpokenDesk(VoiceDesk):
                 "latency",
                 f"booking_options · {round((time.monotonic() - start) * 1000)} ms",
             )
-            self.event("result", result)
-            if self.claim and self.record and not self.consumed:
+            self.reset_idle()
+            if not self.turn_pending:
+                self.event("result", result)
+            if (
+                self.claim
+                and self.record
+                and not self.consumed
+                and not self.turn_pending
+            ):
                 self.nudge = asyncio.create_task(self.follow_up(revision, result))
         return result
 
@@ -92,6 +174,7 @@ class SpokenDesk(VoiceDesk):
                 if (
                     self.current()
                     and revision == self.revision
+                    and not self.turn_pending
                     and not self.consumed
                     and not (
                         self.request
@@ -207,22 +290,42 @@ class SpokenDesk(VoiceDesk):
                 self.replied.set()
         if kind == "audio_state":
             self.talking = value == "speaking"
-            if value in ("speaking", "listening"):
+            if value in ("speaking", "listening", "caller_end"):
                 self.event("audio", value)
-        elif kind == "quiet" and not (
-            self.pending or self.inflight or self.talking or self.offer
-        ):
-            self.quiet = True
-            self.signal("quiet")
+        elif kind == "quiet":
+            self.reset_idle()
+            if self.offer and self.offer_until and time.monotonic() >= self.offer_until:
+                self.invalidate()
+            busy = any(
+                task and not task.done()
+                for task in (
+                    self.render,
+                    self.inflight,
+                    self.investigation,
+                    self.planner,
+                    self.nudge,
+                )
+            )
+            if not (
+                busy
+                or self.pending
+                or self.talking
+                or self.offer
+                or getattr(self.session, "agent_state", "listening") != "listening"
+                or getattr(self.session, "current_speech", None)
+            ):
+                self.request = None
+                self.quiet = True
+                self.signal("quiet")
         elif kind == "speech_start":
             self.event("audio", "speech")
-            if self.investigation and not self.investigation.done():
-                self.event("stale", "booking_options")
-            self.supersede()
+            # Stop speech now. Retain the read until the next transcript
+            # establishes whether it is an unrelated baggage question.
+            self.turn_pending = True
+            self.supersede(retain_read=True)
             if not self.ready_at and (self.talking or self.quiet or self.offer):
                 self.signal("interrupt" if not self.quiet else "resume")
             self.quiet = False
-            self.revision += 1
             # Never accept a transcript that began during preflight or playback.
             if not self.ready_at or self.answer_turn:
                 self.invalidate()
@@ -242,6 +345,31 @@ class SpokenDesk(VoiceDesk):
             self.started = None
             self.answer_turn = False
             self.invalidate()
+            self.turn_pending = False
+            if (
+                self.investigation
+                and not offer
+                and self.record
+                and (not self.consumed or not self.investigation.done())
+                and baggage_only(value)
+            ):
+                self.consumed = False
+                self.changes["bags"] = True
+                self.goals.ask("bags", "bags")
+                if (
+                    self.investigation.done()
+                    and not self.investigation.cancelled()
+                    and not self.investigation.exception()
+                ):
+                    result = self.investigation.result()
+                    if self.claim and result != SUPERSEDED:
+                        self.nudge = asyncio.create_task(
+                            self.follow_up(self.revision, result)
+                        )
+                return
+            if self.investigation and not self.investigation.done():
+                self.event("stale", "booking_options")
+            self.supersede()
             action = service_request(value)
             if self.claim and self.record and action:
                 self.changes.update(preferences(value))
@@ -301,7 +429,7 @@ class SpokenDesk(VoiceDesk):
         async with httpx.AsyncClient(
             transport=httpx.AsyncHTTPTransport(uds=SOCKET, retries=0),
             trust_env=False,
-            timeout=15,
+            timeout=17 if "plan" in data else 15,
         ) as client:
             response = await client.post(
                 "http://localhost/turn",
@@ -321,18 +449,23 @@ class SpokenDesk(VoiceDesk):
     async def options(self):
         if not self.current():
             raise PermissionError()
-        if self.inflight or self.offer:
+        if self.turn_pending or self.inflight or self.offer:
             return SUPERSEDED
         if self.request is None:
             if self.investigation:
                 self.consumed = True
                 task = self.investigation
                 result = await asyncio.shield(task)
-                return (
-                    result
-                    if self.current() and self.investigation is task
-                    else SUPERSEDED
-                )
+                if not self.consumed:
+                    return SUPERSEDED
+                if (
+                    not self.current()
+                    or self.turn_pending
+                    or self.investigation is not task
+                ):
+                    return SUPERSEDED
+                guidance, self.guidance = self.guidance, ""
+                return result + (" " + guidance if guidance else "")
             start = time.monotonic()
             result = await super().options()
             if self.current() and result != SUPERSEDED:
@@ -360,6 +493,7 @@ class SpokenDesk(VoiceDesk):
                     "rueckruf" if data["number"] == "callback" else "umbuchung"
                 )
                 self.offer = result
+                self.offer_until = time.monotonic() + 35
                 return (
                     "Say exactly this complete question, with no additions: "
                     + result["question"]
