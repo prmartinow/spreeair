@@ -57,7 +57,6 @@ html[data-demo="chat"] #start { display: none !important; }
 .opal button {padding:10px;border-radius:12px;background:var(--ink);color:white}
 .opal #backChat,.opal #voiceMute {background:#e8eff0;color:var(--ink)}
 .opal #stop {background:#9e331a}
-.opal progress {accent-color:var(--accent);width:100%}
 #empty button {padding:10px 16px;margin-top:20px;border:1px solid var(--edge);border-radius:12px}
 #miniTime {font-variant-numeric:tabular-nums}
 #mini:has(#miniTime:not([hidden])) {position:fixed;bottom:15px;left:50%;transform:translateX(-50%);z-index:5;flex-wrap:nowrap;white-space:nowrap;background:white;border-radius:18px;padding:6px 8px 6px 16px;box-shadow:0 3px 25px #20304033}

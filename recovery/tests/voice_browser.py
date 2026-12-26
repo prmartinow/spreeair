@@ -67,14 +67,16 @@ async def run(root):
         check=True,
     )
     tls.load_cert_chain(root / "cert", root / "key")
-    duration = 60 if os.getenv("FULL_PREVIEW") == "1" else 12
+    duration = 100 if os.getenv("FULL_PREVIEW") == "1" else 12
     spoken = os.getenv("SPREEAIR_VOICE_REBOOK") == "1"
     ready, rendered = asyncio.Event(), asyncio.Event()
 
     def observer(count):
-        if count == 5:
+        # Exercise the private offer socket after both former cutoffs.
+        first = 4600 if duration > 90 else 5
+        if count == first:
             ready.set()
-        if count == 110:
+        if count == first + 105:
             rendered.set()
 
     if spoken:
@@ -104,6 +106,7 @@ async def run(root):
                 env={
                     **os.environ,
                     "REHEARSAL_PASSWORD": password,
+                    "TEST_SECONDS": str(duration),
                     "NODE_PATH": str(Path("../.cache/.browser/node_modules").resolve()),
                     "PLAYWRIGHT_BROWSERS_PATH": str(
                         Path("../.cache/.browser/pw").resolve()

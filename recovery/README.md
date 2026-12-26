@@ -312,13 +312,18 @@ Local Unix socket /browser/issuer.sock reachable by chat UID 10001, WebSocket GE
 
 For protected tester calls, pass the validated request language directly into
 the worker lease as `lang` (de or en) and set `mode="opal-preview"` on the
-Opal trial image. This allows up to 60 seconds of media, 3,000 frames per
-direction. Keep the 90-second overall lease and set the trusted issuer, SFU,
-provider cutoff and edge timeouts consistently. The browser displays the
-remaining allowance from the server. An earlier stop always wins. The original
+Opal trial image. Preview calls have no fixed duration or total frame count.
+The 90-second invitation expires before admission only. The browser displays
+elapsed time. The issuer sets a single absolute media deadline from remaining
+prepaid credit and access expiry, within the worker lease. Enforce those same
+bounds through the SFU, provider and edge. Keep monitoring the budget during
+the call and disconnect on withdrawal, cost stop, logout or hangup. Keep
+the existing one-use binding and never reconnect to extend a call. The original
 `opal-trial` validation and browser mock retain their 10-second limits.
 Run `bash packaging/check.sh "$image" opal-preview` for the network-isolated
-German tool and cutoff check. Use `opal-trial` for the shorter English check.
+German tool and cutoff check. Set FULL_PREVIEW=1 to hold the isolated worker
+connection through 100 seconds of media authorization. Use `opal-trial` for
+the shorter English check.
 
 Try asking for Berlin, correcting to Hamburg and asking about luggage.
 The exercise uses fictional route and baggage answers. The flight misses
@@ -333,7 +338,9 @@ Run `python -m pytest -q tests/test_browser_voice.py` in the test environment.
 Run `PYTHONPATH=.. python -m tests.voice_browser` inside the existing loopback-only
 user and network namespace with Chromium and OpenSSL. The test maps the demo
 name to loopback, uses a disposable certificate and checks synthetic audio against
-a Unix socket echo fixture. It does not exercise the cluster or provider.
+a Unix socket echo fixture. Set FULL_PREVIEW=1 with SPREEAIR_VOICE_REBOOK=1
+and SPREEAIR_COMPETITION=rebook to test 100 seconds of audio and a late
+offer beyond both former cutoffs. The fixture uses no cluster or provider.
 
 ### Booking assistance during an Opal call
 

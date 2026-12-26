@@ -149,6 +149,7 @@ async def registration_loss():
 async def exercise(mode):
     preview = mode == "opal-preview"
     trial = mode == "opal-trial" or preview
+    extended = preview and os.getenv("FULL_PREVIEW") == "1"
     assert trial == TRIAL
     opal = mode == "opal" or trial
     binding = OPAL_ENV if opal else {}
@@ -326,7 +327,8 @@ async def exercise(mode):
         caller.on("track_subscribed", lambda t, *_: queue.put_nowait(t))
         await caller.connect(URL, studio.token(name, "caller"))
         ids = {"generation": secrets.token_hex(6), "attempt_id": secrets.token_hex(6)}
-        expiry = int(time.time() * 1000) + (22000 if mode == "deadline" else 35000)
+        lease_ms = 122000 if extended else 22000 if mode == "deadline" else 35000
+        expiry = int(time.time() * 1000) + lease_ms
         lease = dict(
             ids,
             room=name,
@@ -452,8 +454,9 @@ async def exercise(mode):
                 and not grant.can_update_metadata
             )
         assert not seen
+        media_ms = 100000 if extended else 13000 if preview else 9000
         cutoff = (
-            min(expiry, int(time.time() * 1000) + (13000 if preview else 9000))
+            min(expiry, int(time.time() * 1000) + media_ms)
             if trial
             else expiry
         )
@@ -520,7 +523,8 @@ async def exercise(mode):
                     os.killpg(proc.pid, signal.SIGCONT)
             if mode == "term":
                 proc.terminate()
-        await asyncio.wait_for(closed.wait(), 24 if mode == "deadline" or trial else 4)
+        wait = 24 if mode == "deadline" or trial else 4
+        await asyncio.wait_for(closed.wait(), 110 if extended else wait)
         elapsed = time.monotonic() - start
         if mode == "deadline":
             assert abs(time.time() - expiry / 1000) < 1
@@ -528,7 +532,10 @@ async def exercise(mode):
         assert proc.returncode == 0
         if trial:
             duration = times[1] - times[0]
-            assert 10 < duration < 14 if preview else 0 < duration < 10
+            if preview:
+                assert media_ms / 1000 - 3 < duration < media_ms / 1000 + 1
+            else:
+                assert 0 < duration < 10
             assert abs(times[1] - media_end) < 1
             print(
                 "TLS mock socket seconds",

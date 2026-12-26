@@ -112,7 +112,7 @@ async def relay(source, target, max_frames, offer=None):
         if (
             msg.type != aiohttp.WSMsgType.BINARY
             or len(msg.data) != 960
-            or count > max_frames
+            or (max_frames is not None and count > max_frames)
             or count > 20 + 50 * (time.monotonic() - started)
         ):
             raise Denied()
@@ -124,7 +124,6 @@ class BrowserVoice:
         if profile not in ("mock", "preview"):
             raise ValueError("Invalid voice profile")
         self.profile = profile
-        self.max_seconds = 60 if profile == "preview" else 10
         self.socket = socket
         self.spoken = (
             profile == "preview"
@@ -178,7 +177,7 @@ class BrowserVoice:
         self.pending[call.page] = (token, nonce, call, lang, time.monotonic() + 90)
         # Only the protected POST document is allowed to capture audio.
         # Keep the existing tab-scoped session entirely in memory.
-        desk = HTML.read_text().replace("@SECONDS@", str(self.max_seconds))
+        desk = HTML.read_text()
         html = (
             HTML.with_name("index.html")
             .read_text()
@@ -225,16 +224,15 @@ class BrowserVoice:
         self.pending.pop(call.page)
         self.current = (call.page, asyncio.current_task())
         try:
-            async with asyncio.timeout_at(
-                asyncio.get_running_loop().time()
-                + min(22 + self.max_seconds, expiry - time.monotonic())
-            ) as channel:
+            # The single-use invitation expires at admission. Once admitted,
+            # the issuer controls media lifetime and logout still cancels it.
+            async with asyncio.timeout(expiry - time.monotonic()):
                 await ws.prepare(req)
                 if (
                     await ws.receive_str(timeout=2)
                 ) != f"consent:{self.profile}:{nonce}":
                     raise Denied()
-                await self.stream(ws, lang, validate, call, channel.when())
+            await self.stream(ws, lang, validate, call)
         except (
             aiohttp.ClientError,
             OSError,
@@ -253,7 +251,7 @@ class BrowserVoice:
             await ws.close()
         return ws
 
-    async def stream(self, ws, lang, validate, call, deadline):
+    async def stream(self, ws, lang, validate, call):
         async def no_retry(request, handler):
             nonlocal sent
             if sent:
@@ -308,6 +306,7 @@ class BrowserVoice:
                     if (
                         data["phase"] != "ready"
                         or type(until) is not int
+                        or not 0 < until < 2**53
                         or ids[0] == ids[1]
                         or not all(
                             re.fullmatch(r"PA_[A-Za-z0-9_-]{1,64}", s) for s in ids
@@ -316,13 +315,9 @@ class BrowserVoice:
                     ):
                         raise Denied()
                     remaining = until / 1000 - time.time()
-                    if not 0.001 <= remaining <= self.max_seconds:
+                    if remaining < 0.001 or (self.profile == "mock" and remaining > 10):
                         raise Denied()
-                    now = asyncio.get_running_loop().time()
-                    remaining = min(remaining, deadline - now)
-                    if remaining < 0.001:
-                        raise Denied()
-                    timer.reschedule(now + remaining)
+                    timer.reschedule(asyncio.get_running_loop().time() + remaining)
                     if self.spoken:
                         self.offer = VoiceOffer(
                             ws,
@@ -341,7 +336,7 @@ class BrowserVoice:
                             relay(
                                 src,
                                 dst,
-                                self.max_seconds * 50,
+                                500 if self.profile == "mock" else None,
                                 self.offer if src is ws else None,
                             )
                         )

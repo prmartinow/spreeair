@@ -84,9 +84,9 @@ class Lease:
     lang: str = "en"
 
     def media_seconds(self, until_ms):
+        require(type(until_ms) is int and 0 < until_ms <= self.expires_ms)
         remaining = until_ms / 1000 - time.time()
-        limit = 60 if self.mode == "opal-preview" else 10
-        require(until_ms <= self.expires_ms and 0 < remaining <= limit)
+        require(remaining > 0 and (self.mode == "opal-preview" or remaining <= 10))
         return remaining
 
     def validate(self):
@@ -115,7 +115,10 @@ class Lease:
             )
         )
         require(self.caller != self.worker_identity and type(self.expires_ms) is int)
-        require(0 < self.expires_ms - time.time() * 1000 <= 90000)
+        # Preview leases end at the issuer's prepaid/access cutoff.
+        require(time.time() * 1000 < self.expires_ms < 2**53)
+        if self.mode != "opal-preview":
+            require(self.expires_ms - time.time() * 1000 <= 90000)
         return self
 
     def matches(self, job):

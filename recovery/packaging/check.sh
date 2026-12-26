@@ -38,4 +38,4 @@ podman unshare nsenter -t "$pid" -n sh -ec '
 if [[ ${1:-} == opal-preview ]]; then
     podman exec "$cid" python -c 'from adapters.spoken import SpokenDesk'
 fi
-podman exec "$cid" python -m tests.worker_room "$@"
+podman exec --env "FULL_PREVIEW=${FULL_PREVIEW:-0}" "$cid" python -m tests.worker_room "$@"

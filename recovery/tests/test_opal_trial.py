@@ -76,7 +76,7 @@ def test_upgrade_rechecks_permission_and_exact_target():
     asyncio.run(run())
 
 
-def test_language_and_media_ceiling(monkeypatch):
+def test_language_and_issuer_deadline(monkeypatch):
     from dataclasses import replace
 
     monkeypatch.setattr(worker, "TRIAL", True)
@@ -97,13 +97,19 @@ def test_language_and_media_ceiling(monkeypatch):
         "",
         lang="de",
     )
-    assert lease.validate().media_seconds(160000) == 60
+    extended = replace(lease, expires_ms=1900000)
+    assert extended.validate().media_seconds(1900000) == 1800
+    assert extended.media_seconds(160001) > 60
+    with pytest.raises(PermissionError):
+        replace(extended, mode="opal-trial").validate()
+    with pytest.raises(PermissionError):
+        replace(extended, expires_ms=2**53).validate()
     assert replace(lease, mode="opal-trial").validate().media_seconds(110000) == 10
     for invalid in ("", "fr", None):
         with pytest.raises(PermissionError):
             replace(lease, lang=invalid).validate()
     for current, until in [
-        (lease, 160001),
+        (lease, 175001),
         (lease, 100000),
         (replace(lease, mode="opal-trial"), 110001),
         (replace(lease, expires_ms=130000), 130001),

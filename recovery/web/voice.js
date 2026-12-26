@@ -3,8 +3,7 @@ const tr=(en,de)=>document.documentElement.lang==="en"?en:de;
 const profile=document.documentElement.dataset.profile;
 const preview=profile==="preview";
 const spoken=preview&&document.documentElement.dataset.spoken==="1";
-const limit=preview?60:10;
-const agree=$("agree"), talk=$("talk"), stop=$("stop"), state=$("state"), meter=$("remaining");
+const agree=$("agree"), talk=$("talk"), stop=$("stop"), state=$("state");
 export function mount(nonce,finish,log,draw){
 const controller={started:false,muted:false,stop:()=>end(finished),mute:()=>{
   if(!deadline||ended)return;
@@ -46,7 +45,9 @@ function booking(data){
 $("backChat").textContent=tr("Back to chat","Zurück zum Chat");
 $("backChat").onclick=()=>end("");
 $("voiceMute").onclick=controller.mute;
-$("terms").textContent=tr("Up to "+limit+" seconds. Fictional details only. ","Maximal "+limit+" Sekunden. Nur fiktive Angaben. ")+
+$("terms").textContent=(preview?
+  tr("Use fictional details only. The call ends when credit or access runs out. ","Nur fiktive Angaben. Das Gespräch endet, wenn das Guthaben aufgebraucht ist oder der Zugang abläuft. "):
+  tr("Up to 10 seconds. Fictional details only. ","Maximal 10 Sekunden. Nur fiktive Angaben. "))+
   (spoken?tr("Spoken confirmation changes the test booking. ","Eine mündliche Bestätigung ändert die Testbuchung. "):tr("No bookings. ","Keine Buchungen. "))+
   (preview?tr("Deepslate records and stores Opal preview sessions for evaluation and training.","Deepslate zeichnet Opal-Vorschaugespräche zur Auswertung und zum Training auf und speichert sie."):
   tr("Simulated Opal audio. No external provider.","Simulierte Opal-Antwort. Kein externer Dienst."));
@@ -68,7 +69,7 @@ function end(reason){
   capture?.port.close();
   socket?.close();
   audio?.close();
-  stop.hidden=meter.hidden=$("countdown").hidden=true;
+  stop.hidden=true;
   finish(reason);
 }
 
@@ -116,7 +117,7 @@ talk.onclick=async()=>{
       if(!deadline){
         let ms;
         try{ms=JSON.parse(data).ready_ms}catch{return end(failed)}
-        if(!Number.isInteger(ms)||ms<1||ms>limit*1000)return end(failed);
+        if(!Number.isSafeInteger(ms)||ms<1||(!preview&&ms>10000))return end(failed);
         log("WSS",tr("Audio connected","Audio verbunden"));
         $("voiceMute").hidden=$("miniMute").hidden=$("miniTime").hidden=false;
         $("voiceMute").textContent=$("miniMute").textContent=tr("Mute","Stumm");
@@ -125,17 +126,15 @@ talk.onclick=async()=>{
         source.connect(controller.input);
         controller.output=audio.createAnalyser();
         controller.output.connect(audio.destination);
-        deadline=performance.now()+ms;
+        const started=performance.now();
+        deadline=started+ms;
         clearTimeout(timer);
-        timer=setTimeout(()=>end(finished),ms);
-        meter.max=ms/1000;
-        meter.hidden=$("countdown").hidden=false;
         const update=()=>{
-          meter.value=Math.max(0,(deadline-performance.now())/1000);
-          const seconds=Math.ceil(meter.value);
+          const now=performance.now();
+          if(now>=deadline)return end(finished);
+          const seconds=Math.floor((now-started)/1000);
           $("metrics").textContent=tr("Audio frames","Audioframes")+" · ↑ "+sent+" · ↓ "+received;
           $("miniTime").textContent=$("timer").textContent=Math.floor(seconds/60)+":"+String(seconds%60).padStart(2,"0");
-          $("countdown").textContent=tr(`${seconds} s left`,`Noch ${seconds} s`);
         };
         update();
         tick=setInterval(update,200);
