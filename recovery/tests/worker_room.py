@@ -146,10 +146,9 @@ async def registration_loss():
         await runner.cleanup()
 
 
-async def exercise(mode):
+async def exercise(mode, *, extended=False):
     preview = mode == "opal-preview"
     trial = mode == "opal-trial" or preview
-    extended = preview and os.getenv("FULL_PREVIEW") == "1"
     assert trial == TRIAL
     opal = mode == "opal" or trial
     binding = OPAL_ENV if opal else {}
@@ -631,7 +630,11 @@ async def main():
         if mode == "registration":
             await registration_loss()
         else:
-            await asyncio.wait_for(exercise(mode), 45)
+            extended = mode == "opal-preview" and os.getenv("FULL_PREVIEW") == "1"
+            # Allow the 100-second media fixture to reach its own cutoff and drain.
+            await asyncio.wait_for(
+                exercise(mode, extended=extended), 145 if extended else 45
+            )
 
 
 if __name__ == "__main__":
