@@ -46,9 +46,18 @@ async def private(req, handler):
     return res
 
 
+def validate_entry_code(password):
+    if (
+        not password
+        or len(password) < 8
+        or not password.isprintable()
+        or not password.strip()
+    ):
+        raise ValueError("Provide a printable entry code (8+ characters)")
+
+
 def build(root, password, *, native_factory=None, demo=False):
-    if not password or len(password) < 8:
-        raise ValueError("Provide a private offline entry code (8+ characters)")
+    validate_entry_code(password)
     studio = None
     if not demo:
         from adapters.voice import Studio

@@ -3,14 +3,22 @@
 import asyncio
 import secrets
 
+import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
-from app.server import build
+from app.server import build, validate_entry_code
 
 
-def test_demo(tmp_path):
+@pytest.mark.parametrize("value", ["", "1234567", " " * 8, "abcdefgh\x00", "abcd\nefg"])
+def test_invalid_code(value):
+    with pytest.raises(ValueError):
+        validate_entry_code(value)
+
+
+@pytest.mark.parametrize("length", [8, 64])
+def test_demo(tmp_path, length):
     async def verify():
-        password = secrets.token_hex(18)
+        password = secrets.token_hex(length // 2)
         app = build(tmp_path, password, demo=True)
         headers = {"Host": "demo.p12w.xyz", "Origin": "https://demo.p12w.xyz"}
         async with TestClient(TestServer(app)) as client:

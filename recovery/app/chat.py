@@ -7,14 +7,13 @@ from pathlib import Path
 from aiohttp import web
 
 from adapters import journal
-from app.server import build
+from app.server import build, validate_entry_code
 
 
 def main():
     os.umask(0o077)
     password = Path("/run/secrets/spreeair-demo/password").read_text().rstrip("\r\n")
-    if len(password) < 12 or not password.isprintable():
-        raise ValueError("Invalid demo credential")
+    validate_entry_code(password)
     with tempfile.TemporaryDirectory(dir="/dev/shm") as directory:
         root = Path(directory)
         journal.setup(root)
