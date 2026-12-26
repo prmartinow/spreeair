@@ -372,3 +372,36 @@ not identify the caller. The shared desk checks the supplied identity and
 itinerary, applies the existing partner client's current strike and seat rules
 and rechecks the passenger before returning alternatives. Failed reads never
 substitute rehearsal inventory. End the chat or call before switching roles.
+
+### Confirmed competition flight changes
+
+Use `SPREEAIR_COMPETITION=rebook` for the protected chat and `read` for Opal.
+After identification, type `Rebook SPR 23` or `Umbuchen SPR 23` using an
+eligible number from the comparison. Review the complete written offer and
+reply `Yes, please` or `Ja, bitte` in the same chat. A different request,
+a pause, a language switch or an expired proposal invalidates consent.
+Type `Status` after verification to check a prior operation. Voice remains
+advisory. After a call, identify yourself again in chat to request a change.
+
+Run one private booking agent using the same chat image and the command
+`python -m app.rebooking`. Mount a shared private socket directory at
+`/booking` for the agent and chat only. Give just the agent a persistent
+local volume at `/journal` and the trusted connector at
+`/connector/partner.sock`. The connector must enforce the existing GET
+contract and only the additional POST /api/v1/umbuchung with passagierId
+and flugId. Disable proxy retries, redirects, body logging and external
+access. The key stays with the proxy. The agent has no TCP listener.
+
+Initialize a new ledger once with `python -c 'from app.rebooking import initialize; initialize()'`
+as UID 10001 in the private agent volume. Reuse that database across upgrades
+and restarts. Never recreate a lost ledger or discard it on rollback. An intent
+survives a lost reply. Missing operation proof requires reconciliation and
+never authorizes another POST. The agent only handles uncomplicated flight
+changes. Connections requiring separate advice stay read-only.
+
+The optional `SPREEAIR_SCENARIO_DATE=2026-12-16` on all three processes
+selects the documented fictional strike snapshot for the dated competition
+dataset only. Leave it unset for normal Berlin time. This uses the existing
+simulation day in the partner client. It cannot change call, consent, credit
+or credential deadlines. For withdrawal restore the previous read-only
+application and remove the private mutation transport, preserving the ledger.

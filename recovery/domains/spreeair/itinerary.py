@@ -184,6 +184,12 @@ async def competition_options(record, spoken_flight, lang, current, acquire):
     except (TimeoutError, KeyError, TypeError, ValueError, httpx.HTTPError) as e:
         raise Unavailable() from e
     label = f"{record.original} → {record.destination}."
+    if api._today:
+        label += phrase(
+            lang,
+            " Fictional exercise on 16 December 2026.",
+            " Fiktive Übung vom 16. Dezember 2026.",
+        )
     if not options:
         return label + phrase(
             lang,

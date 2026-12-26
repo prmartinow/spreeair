@@ -13,7 +13,12 @@ from core.playout import Playout
 from core.session import Denied, Idle, Sessions
 from domains.spreeair import itinerary
 from domains.spreeair import service as airline
-from domains.spreeair.cases import ROLES, Challenge, competition_enabled
+from domains.spreeair.cases import (
+    ROLES,
+    Challenge,
+    competition_enabled,
+    rebooking_enabled,
+)
 from domains.spreeair.competition import Unavailable
 
 
@@ -117,6 +122,9 @@ class Interaction:
         self.history = []
         self.scope = None
         self.sequence = 0
+        self.delivery = None
+        self.decision = None
+        self.change = None
         self.desk = None
         if mode == "chat" and competition_enabled():
             from adapters.desk import VoiceDesk
@@ -241,6 +249,7 @@ class Interaction:
                     pass
 
         task.add_done_callback(done)
+        return task
 
     async def say(self, text, guard=None, goal=None):
         async with self.speaker:
@@ -465,6 +474,55 @@ class Interaction:
         self.save()
         return "verified"
 
+    def dialogue(self, text, seen):
+        from app import rebooking
+
+        lang = self.lang
+        desk = self.desk
+        self.delivery = None
+        decision, self.decision = self.decision, None
+        if self.change and not self.change.done():
+            self.change.cancel()
+        number = rebooking.selection(text) if rebooking_enabled() else None
+        status = rebooking_enabled() and text.strip().casefold() in (
+            "status",
+            "booking status",
+            "buchungsstatus",
+        )
+        if number and desk.record:
+            # This is a requested replacement, never evidence of the original flight.
+            desk.revision += 1
+        else:
+            desk.receive("caller", text)
+        revision = desk.revision
+
+        def valid():
+            return desk.current() and revision == desk.revision and self.lang == lang
+
+        async def answer():
+            if not valid():
+                return
+            if not desk.claim or not desk.record or not (decision or number or status):
+                await self.say(await desk.options(), guard=valid)
+                return
+            if number or status:
+                args = {"role": desk.record.subject, "number": number or ""}
+            elif decision[1:] == (lang, seen) and seen == self.sequence - 1:
+                args = {"operation": decision[0], "text": text}
+            else:
+                await self.say(
+                    rebooking.describe({"state": "invalid"}, lang), guard=valid
+                )
+                return
+            reply = await rebooking.ask(self.call.thread, lang, **args)
+            if not valid():
+                return
+            await self.say(rebooking.describe(reply, lang), guard=valid)
+            if valid() and reply["state"] == "offer":
+                self.decision = (reply["operation"], lang, self.sequence)
+
+        self.change = self.spawn(answer())
+
     def message(self, text, seen=None):
         if self.native:
             raise Denied()
@@ -474,17 +532,7 @@ class Interaction:
         self.idle.activity("input", False)
         self.event("caller", text)
         if self.desk:
-            self.desk.receive("caller", text)
-            revision = self.desk.revision
-
-            async def answer():
-                if revision == self.desk.revision:
-                    await self.say(
-                        await self.desk.options(),
-                        guard=lambda: revision == self.desk.revision,
-                    )
-
-            self.spawn(answer())
+            self.dialogue(text, seen)
             return
         pending, self.offer = self.offer if seen == self.sequence - 1 else None, None
         if self.voice and self.speaker.locked():
@@ -599,6 +647,7 @@ class Interaction:
     async def close(self):
         self.usage.leave()
         if self.desk:
+            self.decision = None
             self.desk.release()
         self.challenge.clear()
         self.app.pages.pause(self.call, True)
@@ -610,6 +659,7 @@ class Interaction:
     async def finish(self):
         self.closed = True
         if self.desk:
+            self.decision = None
             self.desk.release()
         self.usage.leave()
         self.playout.clear()

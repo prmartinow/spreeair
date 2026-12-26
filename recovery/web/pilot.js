@@ -18,6 +18,10 @@ if(demo){
   copy("#setup label span","I agree to temporary processing for this demo.","Ich stimme der vorübergehenden Verarbeitung für diese Demo zu.");
 }
 let desk=null, competition=false;
+function guideBooking(){
+  copy("#privacy","Use a test passenger from Passengers. In chat, type “Rebook SPR 23” with the flight number you want, then check the date and time. Only an explicit yes to that offer changes the fictional booking. Type “Status” to check the result.","Wähle eine Testrolle unter Passagiere. Schreibe im Chat „Umbuchen SPR 23“ mit deiner gewünschten Flugnummer und prüfe Datum und Uhrzeit. Erst ein klares Ja zu diesem Angebot ändert die fiktive Buchung. Mit „Status“ prüfst du das Ergebnis.");
+  copy("footer div","Competition API · Confirm in chat","Wettbewerbs-API · Im Chat bestätigen");
+}
 let page="", generation=0, current=null, directory=[], index=0, panel="hotline";
 const opened = new Set(), scroll = new Map();
 const wave=$("wave"),pen=wave.getContext("2d");
@@ -73,6 +77,7 @@ $("login").onsubmit=async e=>{
       copy("#privacy","Use a fictional name, birth year and home city from Passengers. We check the competition API for current alternatives. No bookings. End the session to clear your chat.","Nutze Name, Geburtsjahr und Wohnort aus den fiktiven Testrollen unter Passagiere. Die Wettbewerbs-API liefert aktuelle Alternativen. Keine Buchungen. Abmelden löscht den Chat.");
       copy("footer div","Competition API · Read only","Wettbewerbs-API · Nur Auskunft");
     }
+    if(d.rebook)guideBooking();
     page=d.page; generation=d.generation; $("gate").hidden=true; $("workspace").hidden=false;
     $("error").textContent=""; $("code").value=""; show("hotline"); draw();
   }catch(err){
@@ -248,6 +253,7 @@ function update(x,d){
     $("transcript").append(item);$("empty").hidden=true;$("transcript").hidden=false;
     if(panel==="hotline")$("transcript").scrollTop=$("transcript").scrollHeight;
   }
+  x.delivery=d.delivery||null;
   filter();
   if(d.paused&&!x.paused){x.paused=true;disconnect(x);renderCall();draw()}
   const seconds=Math.floor((performance.now()-x.start)/1000);
@@ -282,7 +288,9 @@ $("chatForm").onsubmit=async e=>{
   e.preventDefault();
   const text=$("chatInput").value.trim();if(!text)return;
   $("chatInput").value="";
-  try{await request("message",{text,seen:current.last,lang:$("language").value})}catch(err){failure(err)}
+  const seen=current.delivery?[current.last,current.delivery]:current.last;
+  current.delivery=null;
+  try{await request("message",{text,seen,lang:$("language").value})}catch(err){failure(err)}
 };
 $("interrupt").onclick=()=>{
   if(current?.audio){
@@ -403,6 +411,8 @@ function draw(time = 0) {
 new ResizeObserver(() => { if (!current || current.paused) draw(); }).observe(wave);
 
 async function openDesk(data){
+  competition=data.competition==="1";
+  if(data.rebook==="1")guideBooking();
   const nonce=data.nonce,lang=data.language;
   page=data.page;
   generation=Number(data.generation);
@@ -459,6 +469,7 @@ async function openDesk(data){
       const follow=node("p",competition?tr("“Which flights can I take instead?”","„Welche Ersatzflüge kommen für mich infrage?“"):tr("“How can I make my 16:30 connection in Hamburg? What about my luggage?”","„Wie schaffe ich meinen Anschluss um 16:30 Uhr in Hamburg? Was ist mit meinem Gepäck?“"));
       follow.id="prompt";
       guide.append(follow,choose);
+      if(data.rebook==="1")guide.append(node("p",tr("For a change, end the call and confirm in chat after verifying your details again.","Für eine Umbuchung beende den Anruf und bestätige im Chat nach erneuter Identifizierung.")));
     }
     replace("empty",guide);
     $("models").textContent=preview?"Opal v3 · LiveKit · PCM 24 kHz":"Mock · LiveKit · PCM 24 kHz";

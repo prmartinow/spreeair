@@ -12,6 +12,7 @@ from aiohttp import web
 
 from app.demo import HOST
 from core.session import Denied
+from domains.spreeair.cases import competition_enabled, rebooking_enabled
 
 ROOT = "/spreeair/voice/"
 COOKIE = "__Secure-spreeair-voice"
@@ -75,7 +76,7 @@ class BrowserVoice:
             .replace("<!-- voice -->", desk)
             .replace(
                 '<html lang="de">',
-                f'<html lang="{lang}" data-demo="chat" data-language="{lang}" data-nonce="{nonce}" data-profile="{self.profile}" data-page="{page}" data-generation="{call.generation}">',
+                f'<html lang="{lang}" data-demo="chat" data-language="{lang}" data-nonce="{nonce}" data-competition="{int(competition_enabled())}" data-rebook="{int(rebooking_enabled())}" data-profile="{self.profile}" data-page="{page}" data-generation="{call.generation}">',
             )
         )
         res = web.Response(text=html, content_type="text/html")

@@ -6,6 +6,7 @@ import contextlib
 import hmac
 import math
 import os
+import secrets
 import tempfile
 import time
 import weakref
@@ -132,10 +133,14 @@ def build(root, password, *, native_factory=None, demo=False, browser_voice=None
                 raise Denied()
             info = {"page": admit(), "generation": 0}
             if demo:
-                from domains.spreeair.cases import competition_enabled
+                from domains.spreeair.cases import (
+                    competition_enabled,
+                    rebooking_enabled,
+                )
 
                 if competition_enabled():
                     info["competition"] = True
+                    info["rebook"] = rebooking_enabled()
             if browser_voice and browser_voice.available():
                 info["voice"] = browser_voice.profile
             return web.json_response(info)
@@ -219,15 +224,18 @@ def build(root, password, *, native_factory=None, demo=False, browser_voice=None
             x.check()
             instance.pages.check(call, renew=True)
             if op == "events":
+                if x.decision and x.decision[2] == x.sequence and not x.delivery:
+                    x.delivery = secrets.token_urlsafe(24)
                 return web.json_response(
                     {
                         "events": x.events,
+                        "delivery": x.delivery if x.decision else None,
                         "booking": x.booking(),
                         "speech": x.playout.current,
                         "paused": x.idle.paused,
                         "goals": {} if x.reverify else x.goals.read().get("goals", {}),
                         "input": x.voice.frames if x.voice else None,
-                        "models": ["Competition API · GET"]
+                        "models": ["Competition API"]
                         if x.desk
                         else ["Opal · loopback", "Pydantic AI · FunctionModel"]
                         if x.native
@@ -246,10 +254,20 @@ def build(root, password, *, native_factory=None, demo=False, browser_voice=None
                 ):
                     raise Denied()
                 x.lang = data["lang"]
-                if type(data["seen"]) != int:
+                seen = data["seen"]
+                if x.decision:
+                    seen = (
+                        x.sequence
+                        if x.delivery and seen == [x.sequence, x.delivery]
+                        else None
+                    )
+                elif type(seen) != int:
                     raise Denied()
-                x.message(data["text"].strip(), data["seen"])
+                x.message(data["text"].strip(), seen)
             if op == "language":
+                x.decision = None
+                if x.change and not x.change.done():
+                    x.change.cancel()
                 x.lang = data["lang"]
             if op == "playback":
                 if not isinstance(data["speech"], str):

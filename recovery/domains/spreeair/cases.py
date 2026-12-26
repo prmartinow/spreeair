@@ -36,8 +36,14 @@ ROLES = (
 )
 
 
+def rebooking_enabled():
+    return os.getenv("SPREEAIR_COMPETITION") == "rebook"
+
+
 def competition_enabled():
-    return {"off": False, "read": True}[os.getenv("SPREEAIR_COMPETITION", "off")]
+    return {"off": False, "read": True, "rebook": True}[
+        os.getenv("SPREEAIR_COMPETITION", "off")
+    ]
 
 
 def verify(text):

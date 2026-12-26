@@ -9,6 +9,7 @@ from datetime import date, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from functools import wraps
 from math import ceil
+import os
 import re
 import secrets
 from time import monotonic, time
@@ -210,14 +211,24 @@ class Partner:
     @classmethod
     def read_only(cls):
         """Trusted local proxy supplies the credential. Never fall back to the network."""
+        return cls._local("/competition/reads.sock", False)
+
+    @classmethod
+    def _local(cls, socket, writes):
+        # The competition snapshot has its own date. Never change host time, lease
+        # deadlines, or the ordinary (non-pilot) partner client's eligibility clock.
+        scenario = os.getenv("SPREEAIR_SCENARIO_DATE")
+        if scenario not in (None, "2026-12-16"):
+            raise ValueError("Unsupported competition date")
+        today = date.fromisoformat(scenario) if scenario else None
         partner = cls.__new__(cls)
         client = httpx.AsyncClient(
             base_url="http://localhost/api/v1/",
             headers={"Accept": "application/json", "Connection": "close"},
-            transport=httpx.AsyncHTTPTransport(uds="/competition/reads.sock", retries=0),
+            transport=httpx.AsyncHTTPTransport(uds=socket, retries=0),
             trust_env=False, follow_redirects=False, timeout=3.0,
         )
-        partner._init_session(client, False, None, None)
+        partner._init_session(client, writes, None, today)
         return partner
 
     def _init_session(self, client, allow_writes, coordinator, today):
@@ -232,6 +243,7 @@ class Partner:
         self._person: dict | None = None
         self._pending: tuple[str, _Proposal] | None = None
         self._bookings = coordinator or BookingCoordinator()
+        self.on_pending: Callable[[str], None] | None = None
         self.on_processing: Callable[[], Awaitable[None]] | None = None
         self.deadline = float("inf")
         self._disconnected = False
@@ -817,6 +829,8 @@ class Partner:
                 ack = _json(response)
                 if self._matches(proposal, ack):
                     if ack.get("status") == "PENDING" and self._reference(ack.get("vorgangId")):
+                        if self.on_pending:
+                            self.on_pending(ack["vorgangId"])
                         pending = True
                         data = ack
                         if "Retry-After" in response.headers:
