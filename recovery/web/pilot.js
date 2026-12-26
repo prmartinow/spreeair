@@ -27,6 +27,7 @@ const labels={
   playback:["Playback","Wiedergabe"],started:["Audio queued","Audio bereit"],signal:["Browser audio detected","Audiosignal im Browser"],error:["Unavailable","Nicht verfügbar"],
   confirmed:["Confirmed","Bestätigt"],pending:["Pending","Ausstehend"],unknown:["Unknown","Unbekannt"],
   stranded:["Stranded","Gestrandet"],rejected:["Rejected","Abgelehnt"],bags:["Baggage","Gepäck"],
+  flight:["Flight change","Umbuchung"],rail:["Train voucher","Bahngutschein"],callback:["Callback","Rückruf"],
   alternatives:["Alternative flights","Ersatzflüge"],route:["Route","Route"],"direct-rail":["Direct train","Direktzug"],sent:["Sent","Gesendet"],open:["Open","Offen"],ready:["Ready","Bereit"]
 };
 const label = k => Object.hasOwn(labels,k) ? tr(...labels[k]) : k;
@@ -145,6 +146,9 @@ function show(id){
 for(const btn of document.querySelectorAll("[data-panel]"))btn.onclick=()=>show(btn.dataset.panel);
 function renderCall(){
   const x=current;
+  document.body.classList.toggle("chatting",!!x?.chat);
+  $("hangup").querySelector("span").textContent=$("miniEnd").textContent=x?.chat?
+    tr("End chat","Chat beenden"):tr("End call","Auflegen");
   $("setup").hidden=!!x;$("active").hidden=!x;$("mini").hidden=!x||panel==="hotline";
   $("miniMute").hidden=$("mute").hidden=$("interrupt").hidden=!x||x.chat;
   $("resume").hidden=!x?.paused;$("mute").disabled=$("miniMute").disabled=!!x?.paused;
@@ -192,8 +196,25 @@ function filter(){
   for(const n of $("events").children)n.hidden=!n.textContent.toLowerCase().includes($("filter").value.toLowerCase());
 }
 $("filter").oninput=filter;
+function renderBooking(info){
+  const show=(id,text,tone="")=>{
+    const field=$(id);
+    field.parentElement.hidden=!text;
+    field.textContent=text||"";
+    field.dataset.tone=tone;
+  };
+  $("booking").hidden=!info;
+  show("bookIdentity",info&&info.original+" · "+info.destination,"verified");
+  show("bookFlights",info?.flight);
+  show("bookOffer",info?.offer&&label(info.offer),"pending");
+  const result=info?.outcome;
+  show("bookResult",result&&label(result.kind)+" · "+label(result.state),
+    result?.state==="confirmed"?"verified":result?.state==="pending"?"pending":"failed");
+}
 function update(x,d){
   if(x!==current||x.ending)return;
+  x.booking=d.booking;
+  renderBooking(d.booking);
   x.speech=d.speech;
   if(x.audio && x.speech && x.speech!==x.cleared)x.audio.muted=false;
   $("models").textContent=tr("Models","Modelle")+" · "+d.models.join(" / ");
@@ -224,6 +245,7 @@ async function watch(x){
   if(x!==current||x.ending)return;
   try{const data=await request("events");if(data.restore&&current===x&&!x.ending){
     const d=await request("restore",{lang:$("language").value});
+    x.booking=null;renderBooking(null);
     generation=d.generation;x.last=0;x.paused=d.paused;x.retry=false;
     await disconnect(x);if(d.ticket)await media(x,d);
     renderCall();
@@ -268,6 +290,7 @@ $("miniMute").onclick=$("mute").onclick=async()=>{
   x.muted=!x.muted;renderCall();
 };
 function reset(){
+  renderBooking(null);
   const x=current;current=null;
   if(x){clearTimeout(x.timer);cancelAnimationFrame(x.animation);disconnect(x);x.context?.close()}
   for(const id of ["transcript","goals","models","metrics","events","fault"])$(id).replaceChildren();
@@ -289,7 +312,7 @@ $("miniEnd").onclick=$("hangup").onclick=end;
 $("logout").onclick=async()=>{stopUpdates();try{await request("logout")}finally{clearPage()}};
 window.addEventListener("pagehide",clearPage);
 $("language").addEventListener("change",()=>{
-  renderTable();renderCall();
+  renderTable();renderCall();renderBooking(current?.booking);
   for(const item of $("transcript").children)item.firstChild.textContent=label(item.dataset.kind);
   for(const box of $("events").children)describe(box);
   filter();

@@ -87,6 +87,8 @@ class Interaction:
         self.record = None
         self.challenge = Challenge()
         self.lookup_lock = asyncio.Lock()
+        self.checked_option = None
+        self.last_outcome = None
         self.reverify = False
         self.offer = None
         self.jobs = set()
@@ -256,8 +258,28 @@ class Interaction:
             self.voice.session.interrupt()
             self.event("interrupt", "unknown")
 
+    def booking(self):
+        """Only show the verified caller's current comparison, offer and last readback."""
+        self.check()
+        if self.reverify or not self.record or self.idle.paused:
+            return None
+        now = time.monotonic()
+        option = self.checked_option
+        offer = self.offer
+        return {
+            "original": self.record.original,
+            "destination": self.record.destination,
+            "flight": option[0] if option and now < option[1] else None,
+            "offer": offer[0]["kind"]
+            if offer and now < offer[1] and offer[2:] == (self.serial, self.lang)
+            else None,
+            "outcome": self.last_outcome,
+        }
+
     def search(self, target, flight=None):
         key = "bags" if target == "bags" else "route"
+        if key == "route":
+            self.checked_option = None
         rev = self.goals.ask(key, target)
         self.event("lookup", target)
         if target == "alternatives":
@@ -314,13 +336,17 @@ class Interaction:
         )
 
         def publish():
-            return (
+            accepted = (
                 self.record is record
                 and self.call == call
                 and not self.reverify
                 and (options is None or unmodified())
                 and self.goals.admit("route", rev, "ready", time.monotonic(), until)
             )
+
+            if accepted and options:
+                self.checked_option = (options[0]["number"], time.monotonic() + 30)
+            return accepted
 
         await self.say(text, publish, ("route", rev))
 
@@ -523,6 +549,10 @@ class Interaction:
 
     def receipt(self, row):
         if row:
+            kind = row["terms"]["kind"]
+            if kind != "callback":
+                self.checked_option = None
+            self.last_outcome = {"kind": kind, "state": row["state"]}
             self.event("receipt", row["state"])
             if not self.history or self.history[-1]["change"] != row["state"]:
                 self.save(row["state"], operation=row["id"])

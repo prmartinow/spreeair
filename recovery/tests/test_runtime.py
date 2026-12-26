@@ -92,6 +92,7 @@ def test_restart_requires_verification(tmp_path):
         second = Runtime(tmp_path, None)
         x = second.recover(saved, "en")
         assert x.reverify and not x.offer and not x.events
+        assert x.booking() is None
         with pytest.raises(Denied):
             second.pages.check(saved)
         await turn(x, "yes")
@@ -202,8 +203,15 @@ def test_checked_alternatives(tmp_path):
         assert "Berlin ist SPR602" in lines(b)[-1] and "11:25" in lines(b)[-1]
         assert "SPR502" not in str(b.events) and "SPR602" not in str(a.events)
         assert not runtime.receiver.claims
+        assert a.booking()["flight"] == "SPR502"
+        assert b.booking()["flight"] == "SPR602"
+        b.checked_option = ("SPR602", 0)
+        assert b.booking()["flight"] is None
+        b.idle.paused = True
+        assert b.booking() is None
         await turn(a, "book it")
         assert "comparison only" in lines(a)[-1] and not a.offer
+        assert not a.booking()["offer"]
         await turn(a, "yes")
         assert not journal.pending(tmp_path, a.call.case)
         await turn(a, "voucher")

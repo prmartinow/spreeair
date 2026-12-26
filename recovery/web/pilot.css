@@ -42,3 +42,9 @@ td small {display:block;color:var(--muted);margin-top:4px}
 #events {max-height:58vh;overflow-y:auto;scrollbar-gutter:stable}
 #events summary {font:600 14px/1.5 DM,sans-serif}
 html[data-demo="chat"] #start { display: none !important; }
+#booking div[hidden] {display:none}
+#booking {max-height:30%;overflow:auto}
+@media (max-width:620px) {
+  .chatting .conversation {height:clamp(335px, 100dvh - 260px, 700px)}
+  .chatting #booking {flex-shrink:0}
+}

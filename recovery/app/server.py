@@ -208,6 +208,7 @@ def build(root, password, *, native_factory=None, demo=False):
                 return web.json_response(
                     {
                         "events": x.events,
+                        "booking": x.booking(),
                         "speech": x.playout.current,
                         "paused": x.idle.paused,
                         "goals": {} if x.reverify else x.goals.read().get("goals", {}),
