@@ -492,6 +492,11 @@ async def exercise(mode):
                 assert hosted.voice_ref.voice_id == "fixture-voice"
                 assert hosted.mode == pb.HostedTtsMode.HIGH_QUALITY
                 assert "public_lookup" in str(captured)
+                assert ("booking_options" in str(captured)) == preview
+                if preview:
+                    print(
+                        "Spoken Alex Winter verified, SP101, SPR502, connection and rail advice"
+                    )
                 print(
                     "opal-v3.0-preview hosted HIGH_QUALITY, 400 Hz input, public baggage lookup, 800 Hz reply"
                 )

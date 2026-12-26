@@ -412,7 +412,13 @@ async def run_job(ctx):
                 key = protected(PROVIDER)
                 options = {"observe": Evidence(halt)}
             require(TRIAL or key == "offline")
-            public = PublicLookup(current, language=lambda: lease.lang)
+            if lease.mode == "opal-preview":
+                from adapters.desk import VoiceDesk
+
+                public = VoiceDesk(current, language=lambda: lease.lang)
+                options["booking"] = public.options
+            else:
+                public = PublicLookup(current, language=lambda: lease.lang)
             session = NativeSession(deadline, current, public.receive)
 
             await session.start(

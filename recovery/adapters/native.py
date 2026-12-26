@@ -137,7 +137,7 @@ def model_for(model, key, http, *, fixture=None, opal=None, observe=None):
 
 
 class ReadOnlyAgent(Agent):
-    def __init__(self, current, lookup, lang):
+    def __init__(self, current, lookup, lang, extra=""):
         self.current = current
         self.lookup = lookup
         super().__init__(
@@ -148,6 +148,7 @@ class ReadOnlyAgent(Agent):
                 "Never invent fares or inventory, collect private information, change a booking, "
                 "claim confirmation, or answer for a previous destination. Retain independent questions. "
                 "Give the useful answer once, without progress messages. No greeting on reconnect."
+                + extra
             )
         )
 
@@ -157,6 +158,31 @@ class ReadOnlyAgent(Agent):
         if not self.current() or topic not in ("Berlin", "Hamburg", "bags"):
             raise PermissionError()
         result = await self.lookup(topic)
+        if not self.current():
+            raise PermissionError()
+        return result
+
+
+class PreviewAgent(ReadOnlyAgent):
+    def __init__(self, current, lookup, lang, options):
+        self.options = options
+        super().__init__(
+            current,
+            lookup,
+            lang,
+            " This is a fictional role play. For booking or replacement advice, call booking_options "
+            "on the first question and after each identification answer. Ask only for the missing fictional "
+            "details from the Passengers tab. Never guess or suggest an identity. Never request real data. "
+            "Use only tool results. Explain connection risks and recommend the best option briefly. "
+            "Do not offer to execute actions. Answer baggage separately.",
+        )
+
+    @function_tool
+    async def booking_options(self):
+        """Check fictional booking and alternatives using only details spoken by this caller."""
+        if not self.current():
+            raise PermissionError()
+        result = await self.options()
         if not self.current():
             raise PermissionError()
         return result
@@ -188,6 +214,7 @@ class NativeSession:
         opal=None,
         observe=None,
         session_host=True,
+        booking=None,
     ):
         if (
             self.boundary
@@ -218,7 +245,9 @@ class NativeSession:
             self.session.on("conversation_item_added", self._item)
             self.session.on("agent_state_changed", self._state)
             await self.session.start(
-                agent=ReadOnlyAgent(self.valid, lookup, lang),
+                agent=PreviewAgent(self.valid, lookup, lang, booking)
+                if booking
+                else ReadOnlyAgent(self.valid, lookup, lang),
                 room=room,
                 record=False,
                 session_host=session_host and observe is None,

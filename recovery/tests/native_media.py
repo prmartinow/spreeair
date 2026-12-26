@@ -60,7 +60,9 @@ async def opal_socket(ws, captured, heard, completed, lang="en"):
             heard.set()
             await send(
                 user_transcription_result={
-                    "text": "Gepäck" if lang == "de" else "Baggage",
+                    "text": "Alex Winter, 1991, Bremen. Alternativen und Gepäck"
+                    if lang == "de"
+                    else "Baggage",
                     "language": lang,
                     "turn_id": 1,
                 }
@@ -76,22 +78,39 @@ async def opal_socket(ws, captured, heard, completed, lang="en"):
             )
             await send(response_end={"turn_id": 1})
         elif field == "tool_call_response":
-            assert item.tool_call_response.id == "lookup1"
-            assert (
-                "23 Kilo" if lang == "de" else "23 kg"
-            ) in item.tool_call_response.result
-            await send(response_begin={"turn_id": 2})
-            await send(model_text_fragment={"turn_id": 2, "text": "One bag"})
+            reply = item.tool_call_response
+            if reply.id == "lookup1":
+                assert ("23 Kilo" if lang == "de" else "23 kg") in reply.result
+                if lang == "de":
+                    await send(response_begin={"turn_id": 2})
+                    await send(
+                        tool_call_request={
+                            "id": "lookup2",
+                            "name": "booking_options",
+                            "parameters": {},
+                            "turn_id": 2,
+                        }
+                    )
+                    await send(response_end={"turn_id": 2})
+                    continue
+            else:
+                assert lang == "de" and reply.id == "lookup2"
+                assert all(
+                    x in reply.result for x in ("SP101", "SPR502", "15:50", "16:30")
+                )
+            turn = 3 if lang == "de" else 2
+            await send(response_begin={"turn_id": turn})
+            await send(model_text_fragment={"turn_id": turn, "text": "One bag"})
             for _ in range(25):
                 await send(
                     model_audio_chunk={
-                        "turn_id": 2,
+                        "turn_id": turn,
                         "audio": {"data": pcm(800, rate)},
                     }
                 )
                 await asyncio.sleep(0.02)
-            await send(inference_complete={"turn_id": 2})
-            await send(response_end={"turn_id": 2})
+            await send(inference_complete={"turn_id": turn})
+            await send(response_end={"turn_id": turn})
             completed.set()
     return ws
 
