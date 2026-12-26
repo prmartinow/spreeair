@@ -34,4 +34,8 @@ podman unshare nsenter -t "$pid" -n sh -ec '
   ip link add test0 type dummy
   ip addr add 192.0.2.1/32 dev test0
   ip link set test0 up'
+# The preview loads the spoken confirmation desk lazily on opted-in calls.
+if [[ ${1:-} == opal-preview ]]; then
+    podman exec "$cid" python -c 'from adapters.spoken import SpokenDesk'
+fi
 podman exec "$cid" python -m tests.worker_room "$@"
