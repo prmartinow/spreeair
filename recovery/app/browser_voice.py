@@ -48,6 +48,30 @@ class VoiceOffer:
             or data.pop("lang", None) != self.lang
         ):
             raise web.HTTPForbidden()
+        # Observations share this call's private transport. They cannot acknowledge
+        # playout, answer an offer or interfere with a pending transaction.
+        if set(data) == {"event", "value"}:
+            if (
+                data["event"]
+                not in (
+                    "caller",
+                    "assistant",
+                    "audio",
+                    "investigation",
+                    "result",
+                    "lookup",
+                    "case",
+                    "goals",
+                    "latency",
+                    "suggestion",
+                    "stale",
+                )
+                or not isinstance(data["value"], str)
+                or len(data["value"]) > 1200
+            ):
+                raise web.HTTPForbidden()
+            await self.ws.send_json(data)
+            return {"received": True}
         if set(data) == {"signal"} and data["signal"] in (
             "quiet",
             "resume",
@@ -82,6 +106,14 @@ class VoiceOffer:
 
             offer = self.ready or self.pending
             ready, self.ready, self.pending = self.ready, None, None
+            if offer and data == {"decline": offer["id"]}:
+                # A fixed negative answer consumes only this exact offer.
+                await rebooking.ask(
+                    self.session, self.lang, operation=offer["operation"], text="No"
+                )
+                if not self.valid():
+                    raise web.HTTPForbidden()
+                data = {"cancel": offer["id"]}
             if offer and data == {"cancel": offer["id"]}:
                 message = rebooking.describe({"state": "invalid"}, self.lang)
                 await self.ws.send_json({"outcome": message})
@@ -162,7 +194,7 @@ class BrowserVoice:
                 raise web.HTTPForbidden()
             return web.json_response(await offer.turn(data))
 
-        private = web.Application(client_max_size=1024)
+        private = web.Application(client_max_size=16384)
         private.router.add_post("/turn", turn)
         runner = web.AppRunner(private, access_log=None, handler_cancellation=True)
         await runner.setup()

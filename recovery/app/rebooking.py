@@ -16,7 +16,7 @@ from spreeair.consent import clear_consent
 from spreeair.partner import Partner
 
 from adapters.graph import Summaries
-from domains.spreeair.assistance import valid_goals
+from domains.spreeair.assistance import eligible_time, valid_goals
 from domains.spreeair.cases import ROLES
 
 DB = Path("/journal/rebooking.sqlite")
@@ -107,7 +107,7 @@ def summary(store, role, p, changes):
         raise ValueError()
     case = case_key(role, p)
     old = store.read(case)
-    goals = old["goals"] | changes
+    goals = {k: v for k, v in (old["goals"] | changes).items() if v}
     if goals != old["goals"]:
         store.update(case, old["revision"], goals=goals)
     return goals
@@ -129,6 +129,8 @@ async def callback_offer(api, person, goals, language, operation, status):
         facts.append(
             "Flugwunsch heute." if goals["day"] == "today" else "Flugwunsch morgen."
         )
+    if before := goals.get("before"):
+        facts.append(f"Abflug vor {before} Uhr (Berlin).")
     window = goals.get("window")
     if window:
         facts.append(
@@ -186,7 +188,15 @@ async def prepare(api, role, number, language, operation, store, changes):
         case = case_key(role, p)
         prior = store.read(case)
         row = record(p["id"])
+        callback = callback_record(p["id"])
+        booking = reconcile(p, row) if row else None
+        notes = []
+        if booking:
+            notes.append(describe(booking, language))
+        if callback:
+            notes.append(describe({"state": "callback_" + callback[0]}, language))
         return {
+            "resume": " ".join(notes),
             "state": "context",
             "goals": goals,
             "question": prior.get("question", "") if not row else "",
@@ -215,6 +225,8 @@ async def prepare(api, role, number, language, operation, store, changes):
     proposal = api._pending[1]
     f = proposal.flight
     day = goals.get("day", "either")
+    if not eligible_time(api._departure(f), goals):
+        return {"state": "conflict"}
     if day != "either" and (api._departure(f).date() - api._day(None)).days != int(
         day == "tomorrow"
     ):
@@ -260,7 +272,11 @@ def create():
                 if session != data["session"] or lang != data["lang"]:
                     return {"state": "invalid"}
                 token, proposal = api._pending
-                if proposal.action == "umbuchung":
+                if proposal.action == "umbuchung" and (
+                    clear_consent(data["text"], proposal.action)
+                    or data["text"].strip(" .!").casefold()
+                    in ("no", "nein", "cancel", "abbrechen")
+                ):
                     key = api.summary_key
                     prior = store.read(key)
                     if prior.get("question") == proposal.flight["flugNr"].replace(
@@ -421,8 +437,8 @@ def describe(reply, lang):
         )
     return {
         "conflict": tr(
-            "This flight conflicts with your preferred day. Say ‘either day’ to change the search.",
-            "Dieser Flug passt nicht zum gewünschten Tag. Mit „beide Tage“ die Suche ändern.",
+            "This flight conflicts with your day or departure time. Say ‘either day’ or ‘any time’ to change the search.",
+            "Tag oder Abflugzeit passt nicht. Mit „beide Tage“ oder „Uhrzeit egal“ die Suche ändern.",
         ),
         "callback_absent": tr(
             "No callback request on file.", "Keine Rückrufanfrage vorhanden."
@@ -473,4 +489,6 @@ if __name__ == "__main__":
     if not DB.is_file():
         raise SystemExit("Missing rebooking ledger")
     record("")
-    web.run_app(create(), path=SOCKET, access_log=None, print=None, handler_cancellation=True)
+    web.run_app(
+        create(), path=SOCKET, access_log=None, print=None, handler_cancellation=True
+    )

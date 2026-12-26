@@ -17,7 +17,7 @@ if(demo){
   copy("#privacy","Use only the fictional details under Passengers. Try “Berlin”, then “Actually Hamburg, and can I bring two bags?” This scripted demo makes no real bookings. Session data is temporary. End the session to clear your chat.","Nutze nur die fiktiven Angaben unter Passagiere. Probiere „Berlin“ und dann „Doch Hamburg, und darf ich zwei Gepäckstücke mitnehmen?“ Die Demo nutzt vorgegebene Antworten und bucht nichts. Die Daten sind temporär. Abmelden löscht den Chat.");
   copy("#setup label span","I agree to temporary processing for this demo.","Ich stimme der vorübergehenden Verarbeitung für diese Demo zu.");
 }
-let desk=null, competition=false;
+let desk=null, competition=false, caseNote="";
 function guideBooking(){
   copy("#privacy","Use a test passenger. Try “tomorrow only”, “either day” or “callback in the afternoon”. Use the offered number in “Rebook SPR 23”. Confirm only after the full question. Ask for “Status” or “Callback status” to check the result. Fictional case preferences persist after logout. No real callbacks.","Nutze eine Testrolle. Probiere „nur morgen“, „beide Tage“ oder „Rückruf am Nachmittag“. Nenne die angebotene Nummer wie in „Umbuchen SPR 23“. Bestätige erst nach der vollständigen Frage. Prüfe „Status“ oder „Rückrufstatus“. Fiktive Fallwünsche bleiben nach Abmeldung gespeichert. Keine echten Anrufe.");
   copy("footer div","Competition API · Test bookings","Wettbewerbs-API · Testbuchungen");
@@ -26,6 +26,11 @@ let page="", generation=0, current=null, directory=[], index=0, panel="hotline";
 const opened = new Set(), scroll = new Map();
 const wave=$("wave"),pen=wave.getContext("2d");
 const labels={
+  audio:["Audio","Audio"],speaking:["Opal speaking","Opal spricht"],listening:["Listening","Hört zu"],speech:["Caller speaking","Anrufer spricht"],
+  investigation:["Checking","Prüfung"],case:["Verified case","Geprüfter Fall"],goals:["Current goals","Aktuelle Ziele"],
+  latency:["Tool duration","Werkzeugdauer"],suggestion:["Proactive advice","Aktiver Hinweis"],offer:["Awaiting approval","Bestätigung ausstehend"],
+  confirmation:["Confirmation","Bestätigung"],desk:["Case desk","Fallbearbeitung"],
+  connection:["Connection","Anschluss"], complaint:["Complaint","Beschwerde"],
   caller:["You","Du"],assistant:["Assistant","Assistenz"],lookup:["Lookup","Suche"],
   stale:["Superseded","Veraltet"],result:["Recommendation","Empfehlung"],pause:["Paused","Pausiert"],
   interrupt:["Interrupted","Unterbrochen"],receipt:["Outcome","Ergebnis"],verified:["Verified","Bestätigt"],
@@ -130,6 +135,7 @@ function renderTable(){
     if(!opened.has(r.flight))continue;
     const sub=node("tr",""),details=node("td","");details.colSpan=3;
     if(competition){
+      if(caseNote.startsWith(r.flight+" · "))details.append(node("p",label("case")+" · "+caseNote));
       details.append(node("strong",r.year+" · "+r.city),node("p",tr("Use these fictional details in chat or voice to check current flights.","Nenne diese fiktiven Daten im Chat oder am Telefon für aktuelle Flugauskünfte.")));
     }else{
       details.append(node("strong",tr("Birth year and home city","Geburtsjahr und Wohnort")+" · "+r.year+" · "+r.city),
@@ -311,6 +317,10 @@ $("miniMute").onclick=$("mute").onclick=async()=>{
   x.muted=!x.muted;renderCall();
 };
 function reset(){
+  caseNote="";
+  $("inspection").replaceChildren();
+  if(panel==="directory")renderTable();
+  else $("rows").replaceChildren();
   renderBooking(null);
   const x=current;current=null;
   if(x){clearTimeout(x.timer);cancelAnimationFrame(x.animation);disconnect(x);x.context?.close()}
@@ -476,13 +486,39 @@ async function openDesk(data){
     replace("empty",guide);
     $("models").textContent=preview?"Opal v3 · LiveKit · PCM 24 kHz":"Mock · LiveKit · PCM 24 kHz";
     const start=performance.now();
+    const status=node("strong",tr("Awaiting audio","Warte auf Audio"));
+    const timing=node("span","");
+    if(data.spoken==="1"){
+      $("inspection").append(status,timing);
+      $("models").textContent+=" · "+tr("Local flight and case checks","Lokale Flug- und Fallprüfung");
+    }
     function log(kind,value){
+      if(page!==savedPage)return;
+      if(kind==="case"){
+        caseNote=value;
+        if(panel==="directory")renderTable();
+      }
+      if(kind==="goals")$("goals").textContent=label("goals")+" · "+value;
+      if(kind==="latency")timing.textContent=value;
+      if(kind==="WSS" || kind==="Opal")status.textContent=value;
+      if(kind==="receipt" && caseNote){
+        caseNote=caseNote.split(" · ")[0]+" · "+value;
+        if(panel==="directory")renderTable();
+      }
+      if(["result","stale","offer","receipt","suggestion","lookup"].includes(kind))status.textContent=label(kind);
+      if(kind==="investigation")status.textContent=label(kind)+" · "+label(value);
       const box=node("details","");
       box.event={kind,value,ms:Math.round(performance.now()-start)};
       box.append(node("summary",""),node("p",""));
       describe(box);
-      $("events").append(box);
+      const events=$("events");
+      const follow=events.scrollHeight-events.scrollTop-events.clientHeight<48;
+      box.open=["caller","assistant","result","case","receipt"].includes(kind);
+      box.dataset.kind=kind;
+      events.append(box);
+      if(events.children.length>150)events.firstChild.remove();
       filter();
+      if(follow)events.scrollTop=events.scrollHeight;
     }
     desk=mount(nonce,finish,log,draw);
   }catch{

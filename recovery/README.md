@@ -464,3 +464,23 @@ preferred window goes in the handoff. The current competition receipt proves
 a request without assigning a slot. No real call occurs. Ask “Callback status”
 or “Rückrufstatus” after identification to check a prior request. An ambiguous
 result remains held across restarts. Never resubmit it as a status check.
+
+## Parallel assistance and call inspection
+
+Use the case desk deployment above as a unit. The same private desk socket and
+authenticated audio connection carry bounded in-memory events for the current
+call. The Developer tab shows final transcript turns, goals, evidence, tool
+timing, offer state and elapsed cost estimated at €0.04/min. It cannot change a
+decision. The estimate has no authority over the prepaid meter. Ending the call
+clears the view. Quiet connected time can still cost credit.
+
+After identification the worker starts a read in the background. Opal can
+consume it as a tool result. If unclaimed it may be spoken once after Opal's
+reply at an idle turn. A new turn cancels that work. Flight selection uses
+local rules and the current inventory. No external reasoning model is enabled.
+
+Try “departure before 11:00” or “Abflug vor 11:00” in Berlin time. Use “any
+time” or “Uhrzeit egal” to clear the cutoff. Reidentify on a new call to see
+case preferences, unresolved activity and callback receipts. An old flight
+enquiry requires fresh availability, an exact new offer and new consent.
+No new environment variables, grants or persistence mounts are required.

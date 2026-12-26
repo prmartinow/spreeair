@@ -60,3 +60,11 @@ html[data-demo="chat"] #start { display: none !important; }
 #empty button {padding:10px 16px;margin-top:20px;border:1px solid var(--edge);border-radius:12px}
 #miniTime {font-variant-numeric:tabular-nums}
 #mini:has(#miniTime:not([hidden])) {position:fixed;bottom:15px;left:50%;transform:translateX(-50%);z-index:5;flex-wrap:nowrap;white-space:nowrap;background:white;border-radius:18px;padding:6px 8px 6px 16px;box-shadow:0 3px 25px #20304033}
+
+#inspection:not(:empty) {display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;
+  margin:16px 0;padding:14px 18px;border:1px solid var(--edge);border-radius:12px;background:white}
+#inspection span,#metrics {font-variant-numeric:tabular-nums;color:var(--muted)}
+#events details[data-kind=caller] {border-left:4px solid #d46226;background:#fff7f0}
+#events details[data-kind=assistant] {border-left:4px solid #17736c;background:#eef8f7}
+#events details[data-kind=result] {border-left:4px solid var(--ink)}
+#events details[open] p {line-height:1.55;white-space:pre-wrap}

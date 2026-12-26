@@ -32,6 +32,9 @@ async def exercise_offer(ready, rendered):
             return await response.json()
 
         await ready.wait()
+        await send(event="caller", value="<b>fictional caller</b>")
+        await send(event="goals", value="MUC · bags")
+        await send(event="case", value="SPR81 · Callback pending")
         offer = await send(role="role2", number="SPR23")
         await rendered.wait()
         assert (await send(spoken=offer["id"]))["rendered"] is True

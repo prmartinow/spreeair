@@ -25,6 +25,10 @@ from tests.test_runtime import enter, lines, turn
         "voice_de",
         "voice_callback",
         "voice_resume",
+        "voice_dashboard",
+        "voice_advice",
+        "voice_correction",
+        "case_time",
         "case_resume",
         "callback_lost",
         "callback_refused",
@@ -175,6 +179,23 @@ def test_changes(case, tmp_path, monkeypatch):
             if case == "browser":
                 await check_chat(tmp_path, monkeypatch, posts)
                 return
+            if case == "case_time":
+                chat.lang = "en"
+                await turn(chat, "Petra Müller 1971 Leipzig")
+                await turn(chat, "I need baggage and departure before 11:00")
+                assert "No match" in lines(chat)[-1] and "Baggage" in lines(chat)[-1]
+                await turn(chat, "Rebook SPR 23")
+                assert "conflicts" in lines(chat)[-1] and not chat.decision
+                await turn(chat, "Kein Gepäck, Uhrzeit egal")
+                await chat.finish()
+                await runner.cleanup()
+                runner = await start()
+                chat = enter(Runtime(tmp_path, None))
+                chat.lang = "en"
+                await turn(chat, "Petra Müller 1971 Leipzig")
+                assert "SPR 23" in lines(chat)[-1] and "Baggage" not in lines(chat)[-1]
+                assert not posts
+                return
             if case in {"case_resume", "callback_lost", "callback_refused"}:
                 chat.lang = "en"
                 await turn(chat, "Petra Müller 1971 Leipzig")
@@ -208,6 +229,8 @@ def test_changes(case, tmp_path, monkeypatch):
                 assert outcome in lines(chat)[-1]
                 await runner.cleanup()
                 runner = await start()
+                await turn(chat, "Either day")
+                assert outcome in lines(chat)[-1]
                 await turn(chat, "Callback status")
                 assert outcome in lines(chat)[-1]
                 await turn(chat, "Callback")
@@ -383,8 +406,61 @@ async def spoken_change(case, tmp_path, monkeypatch, posts, flight):
     server = voice.desk_socket(None)
     await anext(server)
     try:
+        advice = []
+        if case in {"voice_dashboard", "voice_advice", "voice_correction"}:
+            desk.session = SimpleNamespace(
+                user_state="listening",
+                agent_state="listening",
+                current_speech=None,
+                wait_for_idle=lambda: asyncio.sleep(0),
+                say=lambda value, **kwargs: advice.append(value),
+            )
         say("Petra Müller 1971 Leipzig")
+        if case == "voice_correction":
+            old = desk.investigation
+            say("Today only")
+            assert "No match" in await desk.options()
+            assert old.cancelled() and not advice and not posts
+            return
+        if case == "voice_advice":
+            await desk.investigation
+            assert not advice
+            say("I will check.", role="assistant")
+            await desk.nudge
+            assert len(advice) == 1 and "SPR 23" in advice[0] and not posts
+            return
         assert "SPR 23" in await desk.options()
+        if case == "voice_dashboard":
+            say("Let me check", role="assistant")
+            await desk.delivery
+            assert {item.get("event") for item in events} >= {
+                "caller",
+                "assistant",
+                "investigation",
+                "goals",
+                "case",
+                "latency",
+                "result",
+            }
+            assert not advice and not posts and not desk.nudge
+            with pytest.raises(web.HTTPForbidden):
+                await voice.offer.turn(
+                    {
+                        "sids": ["PA_wrong", "PA_b"],
+                        "lang": lang,
+                        "event": "caller",
+                        "value": "hidden",
+                    }
+                )
+            with pytest.raises(web.HTTPForbidden):
+                await voice.offer.turn(
+                    {"sids": sids, "lang": lang, "event": "played", "value": "hidden"}
+                )
+            assert "hidden" not in str(events)
+            desk.event("caller", "my password is hidden")
+            await desk.delivery
+            assert "hidden" not in str(events)
+            return
         if case == "voice_callback":
             native._speech(SimpleNamespace(new_state="away"))
             await asyncio.gather(*desk.signals)
@@ -475,5 +551,7 @@ async def spoken_change(case, tmp_path, monkeypatch, posts, flight):
             assert not posts and not agent.record("P-1")
     finally:
         desk.release()
+        if desk.delivery:
+            await asyncio.gather(desk.delivery, return_exceptions=True)
         voice.offer.close()
         await server.aclose()

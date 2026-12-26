@@ -27,12 +27,23 @@ def preferences(text):
         changes["day"] = "tomorrow"
     if re.search(r"\b(not tomorrow|nicht morgen|statt morgen)\b", text):
         changes["day"] = "today"
-    if re.search(r"\b(bags?|baggage|luggage|gepäck|koffer)\b", text):
-        changes["bags"] = True
-    if re.search(r"\b(complaint|complain|beschwerde|beschweren)\b", text):
-        changes["complaint"] = True
-    if re.search(r"\b(connection|anschluss|anschlussflug)\b", text):
-        changes["connection"] = True
+    for key, words in {
+        "bags": "bags?|baggage|luggage|gepäck|koffer",
+        "complaint": "complaint|complain|beschwerde|beschweren",
+        "connection": "connection|anschluss|anschlussflug",
+    }.items():
+        for match in re.finditer(
+            rf"\b(?:(no|without|kein(?:e|en)?|ohne)\s+)?(?:{words})\b", text
+        ):
+            changes[key] = not match[1]
+    # Explicit departure cutoffs only. Never infer arrival from departure.
+    if re.search(r"\b(any time|anytime|uhrzeit egal|egal wann)\b", text):
+        changes["before"] = ""
+    elif m := re.search(
+        r"\b(?:depart(?:ure)? before|abflug vor|abfliegen vor)\s+([01]?\d|2[0-3]):([0-5]\d)\b(?!\s*[ap]\.?m)",
+        text,
+    ):
+        changes["before"] = f"{int(m[1]):02}:{m[2]}"
     return changes
 
 
@@ -40,7 +51,12 @@ def valid_goals(goals):
     return isinstance(goals, dict) and all(
         (k == "window" and v in ("am", "pm"))
         or (k == "day" and v in ("today", "tomorrow", "either"))
-        or (k in ("complaint", "connection", "bags") and v is True)
+        or (k in ("complaint", "connection", "bags") and type(v) is bool)
+        or (
+            k == "before"
+            and isinstance(v, str)
+            and (not v or re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", v))
+        )
         for k, v in goals.items()
     )
 
@@ -71,6 +87,10 @@ def service_request(text):
     ):
         return "callback"
     return None
+
+
+def eligible_time(departure, goals):
+    return not goals.get("before") or departure.strftime("%H:%M") < goals["before"]
 
 
 def advise(trip, result, goals, lang):
@@ -109,8 +129,30 @@ def advise(trip, result, goals, lang):
                 "Nur heute." if day == "today" else "Nur morgen.",
             )
         )
+    same_day = bool(flights)
+    if before := goals.get("before"):
+        flights = [
+            f
+            for f in flights
+            if eligible_time(
+                datetime.strptime(f["voraussichtlich"], "%d.%m.%Y %H:%M"), goals
+            )
+        ]
+        notes.append(
+            tr(
+                f"Departure before {before} Berlin time.",
+                f"Abflug vor {before} Uhr Berliner Zeit.",
+            )
+        )
     if not flights:
-        if result["fluege"]:
+        if same_day and goals.get("before"):
+            notes.append(
+                tr(
+                    "No match. Say ‘any time’ to remove the departure limit.",
+                    "Kein Treffer. Mit „Uhrzeit egal“ die Zeitgrenze aufheben.",
+                )
+            )
+        elif result["fluege"]:
             notes.append(
                 tr(
                     "No match. Say ‘either day’ to widen the search.",
@@ -136,6 +178,13 @@ def advise(trip, result, goals, lang):
             tr(
                 "The earliest eligible option comes first. Rebooking is free.",
                 "Die früheste passende Option steht zuerst. Die Umbuchung ist kostenlos.",
+            )
+        )
+    if goals.get("complaint"):
+        notes.append(
+            tr(
+                "A specialist can review the complaint by callback.",
+                "Der Service kann die Beschwerde per Rückruf prüfen.",
             )
         )
     return flights[:2], " ".join(notes)

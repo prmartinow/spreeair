@@ -11,6 +11,7 @@ from adapters.desk import VoiceDesk
 from adapters.public import SUPERSEDED
 from domains.spreeair.assistance import preferences, service_request
 from domains.spreeair.cases import selection
+from domains.spreeair.service import phrase
 
 SOCKET = "/voice-desk/desk.sock"
 CANCEL = "Offer cancelled. Nothing submitted. Ask for the flight again for a new offer."
@@ -29,11 +30,143 @@ class SpokenDesk(VoiceDesk):
         self.ready_at = None
         self.started = None
         self.answer_turn = False
+        self.session = self.investigation = self.nudge = self.delivery = None
+        self.buffer = asyncio.Queue(maxsize=24)
+        self.replied = asyncio.Event()
+        self.consumed = False
+        self.suggestion = None
+
+    def event(self, kind, value):
+        if self.session is None or not value or self.buffer.full():
+            return
+        if kind in ("caller", "assistant"):
+            if re.search(
+                r"\b(?:password|passwort|passcode|zugangscode|api key|bearer)\b",
+                value,
+                re.IGNORECASE,
+            ):
+                value = "[…]"
+            value = re.sub(r"\S+@\S+|(?:\d[ ()+-]*){8,}", "[…]", value)
+        self.buffer.put_nowait({"event": kind, "value": value[:1200]})
+        if not self.delivery or self.delivery.done():
+            self.delivery = asyncio.create_task(self.deliver())
+
+    async def deliver(self):
+        while self.current() and not self.buffer.empty():
+            item = self.buffer.get_nowait()
+            try:
+                async with asyncio.timeout(1):
+                    await self.exchange(item)
+            except (TimeoutError, httpx.HTTPError, ValueError, OSError):
+                pass  # The private inspector is best effort. Never replay a turn.
+
+    def supersede(self):
+        for task in (self.investigation, self.nudge):
+            if task and not task.done():
+                task.cancel()
+        self.investigation = self.nudge = None
+        self.replied.clear()
+        if self.suggestion and not self.suggestion.done():
+            self.suggestion.interrupt()
+        self.suggestion = None
+
+    async def investigate(self, revision):
+        start = time.monotonic()
+        result = await super().options()
+        if self.current() and revision == self.revision and result != SUPERSEDED:
+            self.event(
+                "latency",
+                f"booking_options · {round((time.monotonic() - start) * 1000)} ms",
+            )
+            self.event("result", result)
+            if self.claim and self.record and not self.consumed:
+                self.nudge = asyncio.create_task(self.follow_up(revision, result))
+        return result
+
+    async def follow_up(self, revision, result):
+        # Give Opal's own tool reply precedence. Never manufacture a user turn.
+        try:
+            async with asyncio.timeout(8):
+                await self.replied.wait()
+                await self.session.wait_for_idle()
+                if (
+                    self.current()
+                    and revision == self.revision
+                    and not self.consumed
+                    and not (
+                        self.request
+                        or self.offer
+                        or self.inflight
+                        or self.quiet
+                        or self.talking
+                    )
+                    and self.session.user_state
+                    == self.session.agent_state
+                    == "listening"
+                    and self.session.current_speech is None
+                ):
+                    self.consumed = True
+                    self.event("suggestion", result)
+                    self.suggestion = self.session.say(result, allow_interruptions=True)
+        except (TimeoutError, RuntimeError):
+            return
+
+    async def lookup(self, topic):
+        start = time.monotonic()
+        result = await super().lookup(topic)
+        if self.current() and result != SUPERSEDED:
+            self.event(
+                "lookup",
+                f"public_lookup · {round((time.monotonic() - start) * 1000)} ms · {result}",
+            )
+        return result
 
     async def recall(self, role, changes):
-        return await self.exchange(
+        revision = self.revision
+        reply = await self.exchange(
             {"role": role, "number": "context", "changes": changes}
         )
+        if (
+            self.current()
+            and self.claim
+            and self.record
+            and self.revision == revision
+            and reply.get("state") == "context"
+        ):
+            goals = reply["goals"]
+            self.event(
+                "goals",
+                " · ".join(
+                    [self.record.destination]
+                    + [
+                        key if value is True else f"{key} {value}"
+                        for key, value in goals.items()
+                    ]
+                ),
+            )
+            prior = reply.get("question")
+            hint = (
+                phrase(
+                    self.language(),
+                    f"Previous enquiry {prior} · check again",
+                    f"Frühere Anfrage {prior} · erneut prüfen",
+                )
+                if prior
+                else ""
+            )
+            history = " ".join(filter(None, [reply.get("resume"), hint]))
+            self.event(
+                "case",
+                self.record.original
+                + " · "
+                + (
+                    history
+                    or phrase(
+                        self.language(), "No prior requests", "Keine früheren Anfragen"
+                    )
+                ),
+            )
+        return reply
 
     def invalidate(self):
         for task in (self.render, self.inflight):
@@ -54,6 +187,11 @@ class SpokenDesk(VoiceDesk):
         task.add_done_callback(self.signals.discard)
 
     def release(self):
+        self.supersede()
+        if self.delivery:
+            self.delivery.cancel()
+        while not self.buffer.empty():
+            self.buffer.get_nowait()
         for task in self.signals:
             task.cancel()
         self.invalidate()
@@ -63,14 +201,24 @@ class SpokenDesk(VoiceDesk):
         if not self.current():
             self.invalidate()
             return
+        if kind in ("caller", "assistant") and value:
+            self.event(kind, value)
+            if kind == "assistant":
+                self.replied.set()
         if kind == "audio_state":
             self.talking = value == "speaking"
+            if value in ("speaking", "listening"):
+                self.event("audio", value)
         elif kind == "quiet" and not (
             self.pending or self.inflight or self.talking or self.offer
         ):
             self.quiet = True
             self.signal("quiet")
         elif kind == "speech_start":
+            self.event("audio", "speech")
+            if self.investigation and not self.investigation.done():
+                self.event("stale", "booking_options")
+            self.supersede()
             if not self.ready_at and (self.talking or self.quiet or self.offer):
                 self.signal("interrupt" if not self.quiet else "resume")
             self.quiet = False
@@ -113,9 +261,29 @@ class SpokenDesk(VoiceDesk):
                     "changes": dict(self.changes),
                 }
                 return
+            previous = self.record
             super().receive(kind, value)
+            if (
+                self.session
+                and self.competition
+                and self.record
+                and not offer
+                and (previous is None or preferences(value))
+            ):
+                self.supersede()
+                self.consumed = False
+                self.event("investigation", "booking_options")
+                self.investigation = asyncio.create_task(
+                    self.investigate(self.revision)
+                )
             if offer and self.claim and self.record:
-                self.request = {"cancel": offer["id"]}
+                decline = value.strip(" .!").casefold() in (
+                    "no",
+                    "nein",
+                    "cancel",
+                    "abbrechen",
+                )
+                self.request = {"decline" if decline else "cancel": offer["id"]}
                 if (
                     ready
                     and started
@@ -156,16 +324,37 @@ class SpokenDesk(VoiceDesk):
         if self.inflight or self.offer:
             return SUPERSEDED
         if self.request is None:
-            return await super().options()
+            if self.investigation:
+                self.consumed = True
+                task = self.investigation
+                result = await asyncio.shield(task)
+                return (
+                    result
+                    if self.current() and self.investigation is task
+                    else SUPERSEDED
+                )
+            start = time.monotonic()
+            result = await super().options()
+            if self.current() and result != SUPERSEDED:
+                self.event(
+                    "lookup",
+                    f"booking_options · {round((time.monotonic() - start) * 1000)} ms · {result}",
+                )
+            return result
         data, self.request = self.request, None
         if not self.claim or not self.record:
             return CANCEL
         rev = self.revision
+        start = time.monotonic()
+        self.event("investigation", "confirmation" if "answer" in data else "desk")
         task = self.inflight = asyncio.create_task(self.exchange(data))
         try:
             result = await task
             if rev != self.revision or not self.current() or task is not self.inflight:
                 return SUPERSEDED
+            self.event(
+                "latency", f"desk · {round((time.monotonic() - start) * 1000)} ms"
+            )
             if "question" in result and "number" in data:
                 result["action"] = (
                     "rueckruf" if data["number"] == "callback" else "umbuchung"

@@ -177,7 +177,7 @@ class PreviewAgent(ReadOnlyAgent):
             "Answer baggage separately."
             + (
                 " Call booking_options for a specialist, a callback request, callback status, resuming a case, "
-                "a booking status or a day preference. For a handoff ask the caller to say Callback or Rückruf. "
+                "a booking status, day or departure preference. Use 'departure before HH:MM' or 'Abflug vor HH:MM' for Berlin time. Never promise arrival or baggage allowance. For a handoff ask the caller to say Callback or Rückruf. "
                 "Never collect contact details, promise a time or claim a live transfer. Only fictional callbacks. "
                 "If interrupted stop speaking, follow the correction, and obtain a fresh offer before a change. "
                 "Use the caller's language, short answers unless asked for detail, no recap after a pause. "

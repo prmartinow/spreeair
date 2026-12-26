@@ -449,6 +449,8 @@ async def run_job(ctx):
                 session_host=False,
                 **options,
             )
+            if options.get("spoken"):
+                public.session = session.session
             session.session.on("error", halt)
             session.session.on("close", halt)
             require(current())

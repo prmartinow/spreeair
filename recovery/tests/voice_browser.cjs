@@ -60,12 +60,19 @@ const assert=require("node:assert/strict");
     await voice.fill("#search",spoken?"Hoffmann":"Winter");
     await voice.locator("#rows button").first().click();
     assert.match(await voice.textContent("#rows"),spoken?/Hannover/:/Bremen.*Kiel|Bremen.*SP102/);
+    if(spoken)assert.match(await voice.textContent("#rows"),/Callback pending/);
     await voice.click("#miniMute");
     assert.equal(await voice.evaluate(()=>mic.getAudioTracks()[0].enabled),false);
     await voice.setViewportSize({width:360,height:720});
     await voice.click('[data-panel="developer"]');
     await voice.waitForFunction(()=>document.querySelector("#metrics").textContent.includes("↓"));
     assert.match(await voice.textContent("#events"),/PCM/);
+    if(spoken){
+      assert.match(await voice.textContent("#events"),/<b>fictional caller<\/b>/);
+      assert.equal(await voice.locator("#events b").count(),0);
+      assert.match(await voice.textContent("#metrics"),/Estimated/);
+      assert.match(await voice.textContent("#goals"),/bags/);
+    }
     await voice.click("#miniMute");
     assert.equal(await voice.evaluate(()=>mic.getAudioTracks()[0].enabled),true);
     await voice.click('[data-panel="directory"]');
@@ -78,6 +85,8 @@ const assert=require("node:assert/strict");
     console.log("Total frames and audible frames",counts);
     assert(counts.framesPlayed>=duration*50-50 && counts.played>3);
     assert(await voice.isHidden("#stop"));
+    assert.equal(await voice.textContent("#events"),"");
+    assert.equal(await voice.textContent("#goals"),"");
     assert.deepEqual(await voice.evaluate(()=>[captured,upgrades]),[1,1]);
     await main.check("#consent");
     await main.click("#chat");

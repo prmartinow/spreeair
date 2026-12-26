@@ -167,31 +167,37 @@ async def competition_options(
             check(trip.get("sonderstatus") != "UMNR")
             acquire(record)
             status = trip["status"]
+            goals = changes or {}
+            resume = ""
             if status in ("UMGEBUCHT", "BAHN"):
+                if context:
+                    summary = await context(record.subject, goals)
+                    check(summary.get("state") == "context")
+                    resume = summary.get("resume", "")
                 if status == "BAHN":
                     return phrase(
                         lang,
                         "Train voucher already issued. No change made.",
                         "Bahngutschein bereits ausgestellt. Nichts geändert.",
-                    )
+                    ) + (" " + resume if resume else "")
                 return phrase(
                     lang,
                     "Already rebooked. No change made.",
                     "Bereits umgebucht. Nichts geändert.",
-                )
+                ) + (" " + resume if resume else "")
             check(status == "GESTRANDET" and not trip.get("aktuellerFlug"))
             from .assistance import advise
 
             # A second, independently verified read can run alongside inventory.
-            goals = changes or {}
             if context:
                 result, summary = await asyncio.gather(
                     api.fluege(), context(record.subject, goals)
                 )
                 check(summary.get("state") == "context")
                 goals = summary["goals"]
+                resume = summary.get("resume", "")
                 if summary.get("held"):
-                    return phrase(
+                    return resume or phrase(
                         lang,
                         "A previous submission is on file. Ask for Status before another change.",
                         "Ein Vorgang liegt vor. Bitte vor einer Änderung den Status prüfen.",
@@ -200,6 +206,8 @@ async def competition_options(
                 result = await api.fluege()
             check(result["status"] == "ok" and result.get("regelversion") == "v3")
             flights, notes = advise(trip, result, goals, lang)
+            if resume:
+                notes = resume + " " + notes
             if context and summary.get("question"):
                 old = summary["question"]
                 if any(f["flugNr"].replace(" ", "") == old for f in flights):
