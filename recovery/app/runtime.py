@@ -42,6 +42,9 @@ class Runtime:
                     "status": receipt["state"] if receipt else "stranded",
                     "history": case["history"],
                     "callback": callback and callback["state"],
+                    "callback_at": callback["terms"].get("slot")
+                    if callback and callback["state"] == "confirmed"
+                    else None,
                 }
             )
         return rows
@@ -380,7 +383,14 @@ class Interaction:
                 self.goals.apply("question", "origin")
             if intent == "identify":
                 intent = self.bind(text)
-            if intent in {"callback", "rail", "flight", "status", "agree"}:
+            if intent in {
+                "callback",
+                "callback_status",
+                "rail",
+                "flight",
+                "status",
+                "agree",
+            }:
                 self.action(intent, pending)
             else:
                 self.spawn(self.say(airline.answer(intent, self.lang)))
@@ -391,6 +401,10 @@ class Interaction:
 
         if not self.record:
             return tell("verify")
+        if intent == "callback_status":
+            return self.receipt(
+                journal.readback(self.app.root, self.record.case + "-callback")
+            )
         if intent == "status":
             return self.receipt(journal.readback(self.app.root, self.scope))
         if intent != "agree":
@@ -405,10 +419,11 @@ class Interaction:
                 return tell("restricted")
 
             async def offer():
+                prompt = airline.answer(intent, self.lang, slot=terms.get("slot"))
                 if self.mode == "voice":
                     # No verified last-rendered sample. Never infer consent from audio.
-                    return await self.say(airline.answer(intent, self.lang))
-                await self.say(airline.answer(intent, self.lang))
+                    return await self.say(prompt)
+                await self.say(prompt)
                 if self.sequence == seq + 1:
                     self.offer = (terms, time.monotonic() + 30, self.serial, self.lang)
 

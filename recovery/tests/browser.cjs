@@ -37,7 +37,7 @@ const address=demo||'http://127.0.0.1:8797';
  }
  console.log("Layouts ok");
  await p.selectOption("#language","en");
- await panel("directory");await p.fill("#search","Winter");await p.locator("td button").first().click();
+ await panel("directory");await p.fill("#search","Winter");await p.locator("td button").nth(1).click();
  await panel("hotline");await p.check("#consent");await p.click("#chat");
  await send("Alex Winter 1991");await wait("home city");
  await send("Alex Winter 1991 Kiel");await wait("verified");
@@ -51,6 +51,7 @@ const address=demo||'http://127.0.0.1:8797';
  await send("Rückruf");await wait("kein echter Anruf");
  await send("ja");await wait("Rückruf bestätigt");await wait("Europe/Berlin");
  await p.selectOption("#language","en");await send("status");await wait("callback confirmed");
+ await panel("directory");await p.locator("td[colspan]").getByText(/Callback.*Confirmed.*10:00 Europe\/Berlin/).waitFor();await panel("hotline");
  if(demo){
    await p.click("#logout");await p.waitForSelector("#gate");
    assert.deepEqual(errors,[]);

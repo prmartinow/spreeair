@@ -141,3 +141,40 @@ def test_multi_turn_same_name_and_conflicting_facts(tmp_path):
         asyncio.run(run())
     finally:
         journal.DBOS.destroy()
+
+
+def test_callback_consent_and_history(tmp_path, monkeypatch):
+    from domains.spreeair import service
+
+    async def run():
+        app = Runtime(tmp_path, None)
+        x = enter(app)
+        await turn(x, "Alex Winter 1991 Bremen")
+        await turn(x, "callback status")
+        assert "No request" in lines(x)[-1] and x.offer is None
+        slot = "2027-03-27T10:00:00+01:00"
+        monkeypatch.setattr(service, "next_callback", lambda: slot)
+        await turn(x, "callback")
+        assert "2027-03-27 10:00" in lines(x)[-1]
+        slot = "2027-03-28T10:00:00+02:00"
+        await turn(x, "yes")
+        assert "review" in lines(x)[-1]
+        assert not journal.pending(tmp_path, "trip1-callback")
+        await turn(x, "callback")
+        await turn(x, "yes")
+        assert "2027-03-28 10:00 Europe/Berlin" in lines(x)[-1]
+        assert app.directory()[0]["callback_at"] == slot
+        assert app.directory()[1]["callback_at"] is None
+        await turn(x, "voucher")
+        await turn(x, "yes")
+        slot = "2027-03-29T10:00:00+02:00"
+        x.lang = "de"
+        await turn(x, "Rückruf Status")
+        assert "28.03.2027 10:00 Europe/Berlin" in lines(x)[-1]
+        await x.finish()
+
+    journal.setup(tmp_path)
+    try:
+        asyncio.run(run())
+    finally:
+        journal.DBOS.destroy()

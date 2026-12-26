@@ -92,7 +92,12 @@ function renderTable(){
       node("p",tr("Rehearsal history","Verlauf der Probe")+" · "+(r.history.length?"":tr("No entries","Keine Einträge"))));
     details.append(node("p",tr("Source · simulated airline","Quelle · simulierte Fluggesellschaft")));
     for(const h of r.history)details.append(node("p",new Date(h.at*1000).toLocaleString(document.documentElement.lang)+" · "+label(h.change)));
-    if(r.callback)details.append(node("p",tr("Callback","Rückruf")+" · "+label(r.callback)));
+    if(r.callback){
+      const when=r.callback_at?new Intl.DateTimeFormat(document.documentElement.lang,{
+        dateStyle:"medium",timeStyle:"short",hourCycle:"h23",timeZone:"Europe/Berlin"
+      }).format(new Date(r.callback_at))+" Europe/Berlin":"";
+      details.append(node("p",[tr("Callback","Rückruf"),label(r.callback),when].filter(Boolean).join(" · ")));
+    }
     sub.append(details);$("rows").append(sub);
   }
 }

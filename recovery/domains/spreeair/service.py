@@ -1,8 +1,13 @@
 """A deterministic dialogue double for the private rehearsal only."""
 
 import re
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
 
 from .cases import PEOPLE, eligible, synthetic, verify
+
+BERLIN = ZoneInfo("Europe/Berlin")
 
 
 def phrase(lang, en, de):
@@ -42,6 +47,8 @@ def intent(text):
     ):
         return ["identify"]
     if re.search(r"callback|call back|human|rückruf|mensch", s):
+        if re.search(r"status|through|bestätigt", s):
+            return ["callback_status"]
         return ["callback"]
     if re.search(r"status|through|bestätigt", s):
         return ["status"]
@@ -62,7 +69,37 @@ def intent(text):
     return goals or ["help"]
 
 
-def answer(code, lang, detail=False):
+def next_callback():
+    tomorrow = datetime.now(BERLIN).date() + timedelta(days=1)
+    return (
+        datetime.combine(tomorrow, datetime.min.time(), BERLIN)
+        .replace(hour=10)
+        .isoformat()
+    )
+
+
+def appointment(slot, lang):
+    dt = datetime.fromisoformat(slot).astimezone(BERLIN)
+    return (
+        dt.strftime("%Y-%m-%d %H:%M" if lang == "en" else "%d.%m.%Y %H:%M")
+        + " Europe/Berlin"
+    )
+
+
+def answer(code, lang, detail=False, *, slot=None):
+    if code in ("callback", "scheduled"):
+        when = appointment(slot, lang) if slot else "Europe/Berlin"
+        if code == "callback":
+            return phrase(
+                lang,
+                f"Request a simulated callback for {when}? No real call will be placed.",
+                f"Simulierten Rückruf am {when} anfragen? Es erfolgt kein echter Anruf.",
+            )
+        return phrase(
+            lang,
+            f"Simulated callback confirmed for {when}.",
+            f"Simulierter Rückruf bestätigt für {when}.",
+        )
     items = {
         "help": (
             "I can help with flights, baggage or a callback. What do you need?",
@@ -109,14 +146,6 @@ def answer(code, lang, detail=False):
             "Train voucher to Hamburg, arrival 15:50, no extra charge, no seat reservation. Confirm?",
             "Bahngutschein nach Hamburg, Ankunft 15:50 Uhr, ohne Aufpreis und ohne Sitzplatzreservierung. Bestätigen?",
         ),
-        "callback": (
-            "Request a simulated callback for 24 December 2026 at 10:00 Europe/Berlin? No real call will be placed.",
-            "Simulierten Rückruf am 24. Dezember 2026 um 10:00 Uhr Europe/Berlin anfragen? Es erfolgt kein echter Anruf.",
-        ),
-        "scheduled": (
-            "Simulated callback confirmed for 24 December 2026 at 10:00 Europe/Berlin.",
-            "Simulierter Rückruf bestätigt für den 24. Dezember 2026 um 10:00 Uhr Europe/Berlin.",
-        ),
         "confirmed": ("Change confirmed.", "Änderung bestätigt."),
         "pending": (
             "Requested, awaiting confirmation. Please check status later.",
@@ -157,11 +186,13 @@ def answer(code, lang, detail=False):
 def terms(kind, record):
     if not allowed(record) or (kind != "callback" and record.destination != "Hamburg"):
         return None
+    slot = next_callback() if kind == "callback" else None
     return {
+        **({"slot": slot} if slot else {}),
         "kind": kind,
         "booking": record.case,
         "policy": "v3",
-        "details": answer(kind, "en"),
+        "details": answer(kind, "en", slot=slot),
     }
 
 
@@ -171,6 +202,6 @@ def result(row, lang):
     code = row["state"]
     if code == "confirmed" and row["terms"]["kind"] == "callback":
         code = "scheduled"
-    return answer(code, lang) + (
+    return answer(code, lang, slot=row["terms"].get("slot")) + (
         " " + row["ref"] if row["ref"] and row["state"] == "confirmed" else ""
     )
