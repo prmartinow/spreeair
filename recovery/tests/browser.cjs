@@ -16,6 +16,19 @@ const address=demo||'http://127.0.0.1:8797';
    assert.equal(response.status(),403);
  }
  await anonymous.close();
+ if(demo){
+   const limited=await browser.newPage();
+   await limited.route("**/api/entry",route=>route.fulfill({status:429,headers:{"Retry-After":"2"},json:{error:"wait"}}));
+   await limited.goto(address+"/");
+   await limited.selectOption("#language","de");
+   await limited.fill("#code","fixture-only");
+   await limited.click("#login button");
+   await limited.waitForFunction(()=>document.querySelector("#error").textContent.includes("Zu viele Versuche"));
+   assert(await limited.isDisabled("#login button"));
+   await limited.waitForSelector("#login button:enabled");
+   assert.match(await limited.textContent("#error"),/erneut versuchen/);
+   await limited.close();
+ }
  await p.goto(address+'/');
  await p.fill("#code",process.env.REHEARSAL_PASSWORD);await p.click("#login button");
  const panel=id=>p.click('[data-panel="'+id+'"]');

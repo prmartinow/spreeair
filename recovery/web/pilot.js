@@ -27,7 +27,7 @@ const labels={
   playback:["Playback","Wiedergabe"],started:["Audio queued","Audio bereit"],signal:["Browser audio detected","Audiosignal im Browser"],error:["Unavailable","Nicht verfügbar"],
   confirmed:["Confirmed","Bestätigt"],pending:["Pending","Ausstehend"],unknown:["Unknown","Unbekannt"],
   stranded:["Stranded","Gestrandet"],rejected:["Rejected","Abgelehnt"],bags:["Baggage","Gepäck"],
-  route:["Route","Route"],"direct-rail":["Direct train","Direktzug"],sent:["Sent","Gesendet"],open:["Open","Offen"],ready:["Ready","Bereit"]
+  alternatives:["Alternative flights","Ersatzflüge"],route:["Route","Route"],"direct-rail":["Direct train","Direktzug"],sent:["Sent","Gesendet"],open:["Open","Offen"],ready:["Ready","Bereit"]
 };
 const label = k => Object.hasOwn(labels,k) ? tr(...labels[k]) : k;
 function describe(box){
@@ -45,7 +45,11 @@ async function request(op, body={}) {
   const response=await fetch("./api/"+op,{method:"POST",headers:{"Content-Type":"application/json","X-Page":page},
     body:JSON.stringify(op==="entry"?body:{...body,generation})});
   if(snapshot!==page||gen!==generation)throw Error("stale");
-  if(!response.ok)throw Error(String(response.status));
+  if(!response.ok){
+    const error=Error(String(response.status));
+    error.retryAfter=Number(response.headers.get("Retry-After"));
+    throw error;
+  }
   return response.json();
 }
 function failure(e){
@@ -55,11 +59,36 @@ function failure(e){
 }
 $("login").onsubmit=async e=>{
   e.preventDefault();
+  const button=$("login").querySelector("button");
+  if(button.disabled)return;
+  button.disabled=true;
+  $("error").textContent="";
   try{
     const d=await request("entry",{password:$("code").value});
     page=d.page; generation=d.generation; $("gate").hidden=true; $("workspace").hidden=false;
     $("error").textContent=""; $("code").value=""; show("hotline"); draw();
-  }catch{$("error").textContent=tr("Check the entry code or try again later.","Prüfe den Zugangscode oder versuche es später erneut.")}
+  }catch(err){
+    if(err.message==="429"){
+      const seconds=Number.isInteger(err.retryAfter)&&err.retryAfter>0?err.retryAfter:60;
+      const until=Date.now()+seconds*1000;
+      const tick=()=>{
+        const left=Math.ceil((until-Date.now())/1000);
+        if(left>0){
+          $("error").textContent=tr("Too many attempts. Try again in "+left+" s.","Zu viele Versuche. Bitte warte noch "+left+" s.");
+          setTimeout(tick,1000);
+        }else{
+          button.disabled=false;
+          $("error").textContent=tr("You can try again now.","Du kannst es jetzt erneut versuchen.");
+        }
+      };
+      tick();
+      return;
+    }
+    $("error").textContent=err.message==="403"?tr("Check the entry code.","Prüfe den Zugangscode."):
+      err.message==="503"?tr("All demo sessions are busy. Please try later.","Alle Demo-Plätze sind belegt. Bitte versuche es später noch einmal."):
+      tr("Couldn’t connect. Please try again.","Verbindung fehlgeschlagen. Bitte versuche es erneut.");
+  }
+  button.disabled=false;
 };
 async function refresh(){
   directory=await request("directory");

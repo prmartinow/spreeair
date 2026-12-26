@@ -83,3 +83,41 @@ def test_demo(tmp_path, length):
             await post("logout", b, generation=0)
 
     asyncio.run(verify())
+
+
+def test_entry_limit_and_recovery(tmp_path, monkeypatch):
+    import time
+    from types import SimpleNamespace
+
+    from app import server
+
+    async def verify():
+        clock = 100
+        monkeypatch.setattr(
+            server, "time", SimpleNamespace(monotonic=lambda: clock, time=time.time)
+        )
+        password = secrets.token_hex(16)
+        headers = {"Host": "demo.p12w.xyz", "Origin": "https://demo.p12w.xyz"}
+        async with TestClient(
+            TestServer(build(tmp_path, password, demo=True))
+        ) as client:
+
+            async def submit(value):
+                return await client.post(
+                    "/spreeair/api/entry", headers=headers, json={"password": value}
+                )
+
+            for _ in range(10):
+                assert (await submit("incorrect")).status == 403
+            for clock, expected in [(100, "60"), (159.7, "1")]:
+                res = await submit(password)
+                assert res.status == 429 and res.headers["Retry-After"] == expected
+                assert res.headers["Cache-Control"] == "no-store"
+                assert await res.json() == {"error": "wait"}
+            clock = 160
+            for _ in range(12):
+                assert (await submit(password)).status == 200
+            assert (await submit(password)).status == 503
+            assert (await submit("incorrect")).status == 503
+
+    asyncio.run(verify())

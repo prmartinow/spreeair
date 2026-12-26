@@ -4,6 +4,7 @@ import asyncio
 import collections
 import contextlib
 import hmac
+import math
 import os
 import tempfile
 import time
@@ -86,8 +87,6 @@ def build(root, password, *, native_factory=None, demo=False):
     def admit():
         if not demo:
             return runtime.pages.admit()
-        if len(sandboxes) >= 12:
-            raise Denied()
         work = tempfile.TemporaryDirectory(dir=root)
         path = Path(work.name)
         journal.initialize_actions(path)
@@ -111,9 +110,18 @@ def build(root, password, *, native_factory=None, demo=False):
             raise Denied()
         if op == "entry":
             now = time.monotonic()
-            while attempts and attempts[0] < now - 60:
+            while attempts and attempts[0] <= now - 60:
                 attempts.popleft()
-            if len(attempts) >= 10 or not isinstance(data.get("password"), str):
+            if len(attempts) >= 10:
+                remaining = max(1, math.ceil(attempts[0] + 60 - now))
+                return web.json_response(
+                    {"error": "wait"},
+                    status=429,
+                    headers={"Retry-After": str(remaining)},
+                )
+            if demo and len(sandboxes) >= 12:
+                return web.json_response({"error": "capacity"}, status=503)
+            if not isinstance(data.get("password"), str):
                 raise Denied()
             if not hmac.compare_digest(data["password"].encode(), password.encode()):
                 attempts.append(now)
