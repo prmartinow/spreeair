@@ -72,6 +72,7 @@ def passenger_directory(exercises):
         fields = {"name", "year", "city", "flight", "destination"}
         for row in rows:
             if type(row) is not dict or set(row) not in (
+                fields - {"year"},
                 fields,
                 fields | {"birthplace"},
             ):
@@ -85,7 +86,7 @@ def passenger_directory(exercises):
             ):
                 return exercises
             if (
-                not re.fullmatch(r"[0-9]{4}", row["year"])
+                ("year" in row and not re.fullmatch(r"[0-9]{4}", row["year"]))
                 or not re.fullmatch(r"SPR ?[0-9]{1,5}", row["flight"])
                 or not re.fullmatch(r"[A-Z]{3}", row["destination"])
             ):
@@ -94,6 +95,10 @@ def passenger_directory(exercises):
             row.update(status="directory", history=[])
     except (OSError, KeyError, TypeError, ValueError, RecursionError):
         return exercises
+
+    # A missing year can hide a duplicate. Keep the two views independent.
+    if any("year" not in row for row in rows):
+        return {"passengers": rows, "exercises": exercises}
 
     for role in exercises:
         matches = [r for r in rows if all(r[k] == role[k] for k in fields)]

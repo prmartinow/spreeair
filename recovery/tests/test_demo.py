@@ -184,6 +184,21 @@ def test_private_directory(tmp_path, monkeypatch):
                 row["status"] == "directory"
                 for row in await post("directory", generation=0)
             )
+            partial = {k: v for k, v in sample.items() if k != "year"}
+            write([partial, partial])
+            views = await post("directory", generation=0)
+            assert (
+                views["passengers"]
+                == [dict(partial, status="directory", history=[])] * 2
+            )
+            assert len(views["exercises"]) == len(ROLES)
+            assert views["exercises"][0] == dict(sample, status="exercise", history=[])
+            write([partial, sample])
+            views = await post("directory", generation=0)
+            assert all(row["status"] == "directory" for row in views["passengers"])
+            for invalid in ("", "199", None, 1991):
+                write([dict(sample, year=invalid), partial])
+                assert len(await post("directory", generation=0)) == len(ROLES)
             write([other], total=2)
             assert len(await post("directory", generation=0)) == len(ROLES)
             write([dict(sample, id="excluded"), other])

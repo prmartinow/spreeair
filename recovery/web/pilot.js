@@ -128,23 +128,28 @@ async function refresh(){
 }
 function renderTable(){
   const q=$("search").value.trim().toLowerCase(),sort=$("sort").value;
-  const full=competition&&directory.some(r=>r.status==="directory");
+  const separate=!!directory.passengers;
+  const full=competition&&(separate||directory.some(r=>r.status==="directory"));
+  const rolesOnly=full&&$("rolesOnly").checked;
+  const passengers=separate?(rolesOnly?directory.exercises:directory.passengers):directory;
   $("roleFilter").hidden=!full;
   if(competition){
-    $("directoryHint").textContent=full
+    $("directoryHint").textContent=separate
+      ? tr("Some birth details are unavailable in this snapshot. Select “Test roles only” to see the five chat and voice profiles and their activity.","In dieser Liste fehlen Geburtsdaten. „Nur Testrollen“ zeigt die fünf Profile für Chat und Anruf mit ihrem Verlauf.")
+      : full
       ? tr("AgentDesk snapshot. Use a passenger marked Test role for chat or voice. Browsing never selects a caller.","AgentDesk-Momentaufnahme. Nutze für Chat oder Anruf eine Testrolle. Beim Durchsehen wird niemand ausgewählt.")
       : tr("Showing the available test roles only. Browsing never selects a caller.","Nur die verfügbaren Testrollen werden angezeigt. Beim Durchsehen wird niemand ausgewählt.");
   }
-  const list=directory.filter(r=>(!full||!$("rolesOnly").checked||r.status==="exercise")&&[r.name,r.year,r.birthplace,r.city,r.flight,r.destination,label(r.status)]
+  const list=passengers.filter(r=>(!rolesOnly||r.status==="exercise")&&[r.name,r.year,r.birthplace,r.city,r.flight,r.destination,label(r.status)]
     .join(" ").toLowerCase().includes(q)).sort((a,b)=>a[sort].localeCompare(b[sort]));
-  $("count").textContent=tr("Passengers","Passagiere")+" · "+list.length+" / "+directory.length;
+  $("count").textContent=tr("Passengers","Passagiere")+" · "+list.length+" / "+passengers.length;
   const rows=document.createDocumentFragment();
   const columns=document.querySelectorAll("#directory th");
   for(const [position,r] of list.entries()){
     const row=node("tr",""),cell=node("td","");
     const key=JSON.stringify([r.name,r.year,r.city,r.flight]);
     const note=competition&&r.status==="exercise"&&caseNote.startsWith(r.flight+" · ")
-      &&directory.filter(other=>other.status==="exercise"&&other.flight===r.flight).length===1?caseNote:"";
+      &&passengers.filter(other=>other.status==="exercise"&&other.flight===r.flight).length===1?caseNote:"";
     const expandable=r.history.length||r.callback||note;
     const expanded=expandable&&opened.has(key);
     if(expandable){
@@ -159,7 +164,8 @@ function renderTable(){
     }else cell.textContent=r.name;
     if(r.unavailable)cell.append(node("small",tr("History unavailable","Verlauf nicht verfügbar")));
     row.append(cell);
-    for(const value of [r.year,r.birthplace||tr("Not provided","Keine Angabe"),r.city,
+    const missing=tr("Not provided","Keine Angabe");
+    for(const value of [r.year||missing,r.birthplace||missing,r.city,
       r.flight+" · BER → "+r.destination,label(r.status)]){
       const td=node("td",value);
       td.dataset.label=columns[row.cells.length].textContent;

@@ -108,7 +108,6 @@ async def run(root):
         rows = [
             {
                 "name": r.name,
-                "year": r.year,
                 "city": r.city,
                 "flight": r.original,
                 "destination": r.destination,
@@ -118,11 +117,9 @@ async def run(root):
         rows.extend(
             {
                 "name": f"Sample {i}",
-                "year": "1995",
                 "city": "Kiel",
                 "flight": "SPR 81",
                 "destination": "PMI",
-                "birthplace": "Bremen",
             }
             for i in range(235)
         )

@@ -80,9 +80,10 @@ const assert=require("node:assert/strict");
     await voice.waitForSelector("#rows tr");
     if(spoken){
       assert.equal(await voice.locator("#rows tr").count(),240);
-      assert.equal(await voice.locator("#rows button").count(),1);
+      assert.equal(await voice.locator("#rows button").count(),0);
+      assert.doesNotMatch(await voice.textContent("#rows"),/Callback|undefined/);
       await voice.fill("#search","Sample 234");
-      assert.match(await voice.textContent("#rows"),/1995BremenKiel/);
+      assert.match(await voice.textContent("#rows"),/Not providedNot providedKiel/);
       assert.equal(await voice.locator("#rows button").count(),0);
       await voice.fill("#search","");
       await voice.check("#rolesOnly");

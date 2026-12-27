@@ -555,13 +555,16 @@ mount private to web and withdraw it with the source authorization. Never
 include credentials, cookies, IDs, transcripts, or booking history in the file
 or image. The trusted exporter checks all pages against the source count and
 publishes atomically. The UTF-8 object has an integer `total` and a `rows`
-array. Each row has only string fields `name`, `year` (four digits), `city`
-(home city), `flight` (original SPR number), `destination` (IATA) and, only
-where explicit, `birthplace`. Missing birthplace stays unavailable.
+array. Each row has string fields `name`, `city` (home city), `flight`
+(original SPR number) and `destination` (IATA). A verified source may add
+`year` (four digits) and, with that year, an explicit `birthplace`.
+Missing birth details display as unavailable. Never infer them from home city.
 
 Only the admitted directory request reads this file. Missing, invalid or
 incomplete snapshots leave the existing test roles visible with a notice.
-Identical projected passengers remain separate. Only unique matches across all
-five required fields receive the existing test role and its scoped activity.
+Identical projected passengers remain separate. If any year is absent, the
+roster is view-only. Test roles only switches to the five independent profiles
+with their own birth years and scoped activity. Only a snapshot with years on
+every row can show activity on a unique exact five-field match.
 The table cannot select a caller, extend action permissions or feed the adviser.
 To revert, withdraw the mount and restore the previous image and peer pins.
