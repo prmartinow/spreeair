@@ -568,3 +568,27 @@ with their own birth years and scoped activity. Only a snapshot with years on
 every row can show activity on a unique exact five-field match.
 The table cannot select a caller, extend action permissions or feed the adviser.
 To revert, withdraw the mount and restore the previous image and peer pins.
+
+### Selective comparison on verified inventory
+
+For the ranked interface, keep a single available step local. The server chooses
+a budget after checking the case, rules and inventory. With at least two allowed
+steps, the private OpenRouter comparison requests 1,024 completion tokens for
+a simple comparison or 4,096 for a connection, baggage, complaint or no match
+under a day or departure restriction. These are experimental upper bounds
+including any hidden reasoning. The separate Luna High and single-question
+wire formats keep their 96-token setting. No browser selection or effort
+override is available. The private connector independently checks the projection,
+cap, route, funding and deadline. Only a normalized stop with valid labels
+may yield guidance. The desk retains responsibility for consent and actions.
+
+Use the same verified, stranded fictional case across the comparison. Apply
+a departure preference before 10:00 Berlin time and a checked-baggage question
+in memory only. Do not persist these preferences or assume an entitlement.
+On a connection concern, expect connection clarification first. With no
+matching departure, expect a request to relax the binding constraint before
+proposing travel. With multiple matches, compare current departures. Assess
+baggage separately as an unresolved need. A request to widen a search is
+never authorization. Distinguish the model order from any local correction,
+abstention, stale answer, rejection or timeout. Record only categorical
+outcomes and usage. Never infer answer quality from transport success.

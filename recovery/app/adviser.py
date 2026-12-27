@@ -163,7 +163,27 @@ def recommendations(answer, facts):
     return labels
 
 
+def completion_limit(model, facts):
+    """Server policy over the verified projection. Zero keeps routine work local."""
+    if model not in MODELS:
+        return 0
+    if "matches" not in facts:
+        return 96  # Legacy single-question interface.
+    if len(facts["choices"]) < 2:
+        return 0
+    if model == LUNA:
+        return 96  # Separate Omnigent wire contract, with High configured upstream.
+    constrained = facts["day"] != "either" or facts["deadline"]
+    conflict = facts["matches"] == "none" and constrained
+    if conflict or facts["connection"] or facts["bags"] or facts["complaint"]:
+        return 4096
+    return 1024
+
+
 async def choose(model, facts):
+    limit = completion_limit(model, facts)
+    if not limit:
+        raise ValueError("No external comparison required")
     payload = {
         "model": model,
         "messages": [
@@ -174,7 +194,7 @@ async def choose(model, facts):
             {"role": "user", "content": json.dumps(facts, separators=(",", ":"))},
         ],
         "stream": False,
-        "max_tokens": 96,
+        "max_tokens": limit,
     }
     async with (
         asyncio.timeout(15),
@@ -238,7 +258,11 @@ class Adviser:
         if planning_enabled(self.model) != (inventory is not None):
             return
         facts = project(reply, inventory)
-        if not facts or self.model not in available():
+        if (
+            not facts
+            or not completion_limit(self.model, facts)
+            or self.model not in available()
+        ):
             return
         key = json.dumps(facts)
         if key in self.seen:
