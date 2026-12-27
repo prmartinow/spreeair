@@ -3,6 +3,8 @@
 import asyncio
 import json
 import os
+import re
+import ssl
 import time
 from pathlib import Path
 
@@ -81,16 +83,48 @@ def planning_enabled(model):
     )
 
 
-def socket(model):
-    return "/reasoning/omnigent.sock" if model == LUNA else "/reasoning/bifrost.sock"
+LUNA_SOCKET = Path("/reasoning/omnigent.sock")
+GATEWAY_TLS = Path("/run/spreeair/agentgateway")
+
+
+def gateway_origin():
+    """Only operator configuration can select the private mTLS listener."""
+    if os.getenv("SPREEAIR_AGENTGATEWAY_ENABLED") != "1":
+        return ""
+    origin = os.getenv("SPREEAIR_AGENTGATEWAY_ORIGIN", "")
+    match = re.fullmatch(
+        r"https://agentgateway[.]vega-agentgateway[.]svc[.]cluster[.]local:([1-9][0-9]{0,4})",
+        origin,
+    )
+    if not match or int(match[1]) > 65535:
+        return ""
+    return origin
+
+
+def gateway_context():
+    # Use only the dedicated trust bundle. Reload on each request for rotation
+    # and withdrawal. Never prompt for a key password in the web process.
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.load_verify_locations(cafile=str(GATEWAY_TLS / "ca.crt"))
+    ctx.load_cert_chain(GATEWAY_TLS / "tls.crt", GATEWAY_TLS / "tls.key", password=b"")
+    return ctx
 
 
 def available():
     enabled = os.getenv("SPREEAIR_ADVISERS", "").split(",")
     active = []
     for model in MODELS:
+        if model not in enabled:
+            continue
         try:
-            if model in enabled and Path(socket(model)).is_socket():
+            if model == LUNA:
+                ready = LUNA_SOCKET.is_socket()
+            else:
+                ready = gateway_origin() and all(
+                    (GATEWAY_TLS / name).is_file()
+                    for name in ("ca.crt", "tls.crt", "tls.key")
+                )
+            if ready:
                 active.append(model)
         except OSError:
             continue
@@ -120,11 +154,15 @@ def project(reply, inventory=None):
         "bags": goals.get("bags", False),
         "complaint": goals.get("complaint", False),
     }
+    return _projection(facts, inventory)
+
+
+def _projection(facts, inventory):
     flags = (
         facts["connection"],
         facts["bags"],
         facts["deadline"],
-        day != "either",
+        facts["day"] != "either",
         facts["complaint"],
     )
     facts["choices"] = [
@@ -180,10 +218,40 @@ def completion_limit(model, facts):
     return 1024
 
 
+def gateway_transport(model, facts):
+    # Recheck at dispatch, even if a session selected the model earlier.
+    origin = gateway_origin()
+    ranked = "matches" in facts
+    if not origin or configured() != model or planning_enabled(model) != ranked:
+        raise ValueError("Gateway unavailable")
+    fields = ("deadline", "connection", "bags", "complaint")
+    if facts["day"] not in ("today", "tomorrow", "either") or any(
+        type(facts[k]) is not bool for k in fields
+    ):
+        raise ValueError("Invalid advice flags")
+    base = {k: facts[k] for k in ("day", *fields)}
+    inventory = (
+        {k: facts[k] for k in ("matches", "later", "rail", "earlier")}
+        if ranked
+        else None
+    )
+    if _projection(base, inventory) != facts:
+        raise ValueError("Invalid advice projection")
+    return (
+        origin + "/bifrost/v1/chat/completions",
+        httpx.AsyncHTTPTransport(verify=gateway_context(), trust_env=False, retries=0),
+    )
+
+
 async def choose(model, facts):
     limit = completion_limit(model, facts)
     if not limit:
         raise ValueError("No external comparison required")
+    if model == LUNA:
+        url = "http://localhost/v1/chat/completions"
+        transport = httpx.AsyncHTTPTransport(uds=str(LUNA_SOCKET), retries=0)
+    else:
+        url, transport = gateway_transport(model, facts)
     payload = {
         "model": model,
         "messages": [
@@ -199,18 +267,21 @@ async def choose(model, facts):
     async with (
         asyncio.timeout(15),
         httpx.AsyncClient(
-            transport=httpx.AsyncHTTPTransport(uds=socket(model), retries=0),
+            transport=transport,
+            follow_redirects=False,
             timeout=15,
             trust_env=False,
         ) as client,
         client.stream(
             "POST",
-            "http://localhost/v1/chat/completions",
+            url,
             json=payload,
             headers={"Accept-Encoding": "identity"},
         ) as response,
     ):
         response.raise_for_status()
+        if response.status_code != 200:
+            raise ValueError("Expected complete response")
         if response.headers.get("content-encoding", "identity") != "identity":
             raise ValueError()
         raw = bytearray()
@@ -218,6 +289,8 @@ async def choose(model, facts):
             if len(raw) + len(chunk) > 16384:
                 raise ValueError()
             raw.extend(chunk)
+    if model != LUNA and configured() != model:
+        raise ValueError("Gateway withdrawn")
     result = json.loads(raw)
     (item,) = result["choices"]
     msg = item["message"]

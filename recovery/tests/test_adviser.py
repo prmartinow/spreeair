@@ -53,7 +53,6 @@ def test_operator_selection(monkeypatch):
     "model,answer",
     [
         (adviser.LUNA, "baggage"),
-        (adviser.MODELS[0], "timing"),
         (adviser.LUNA, "specialist"),
         (adviser.LUNA, "untrusted output"),
         (adviser.LUNA, "refused"),
@@ -85,7 +84,7 @@ def test_adviser_socket(tmp_path, monkeypatch, model, answer):
         runner = web.AppRunner(app)
         await runner.setup()
         sock = str(tmp_path / "g.sock")
-        monkeypatch.setattr(adviser, "socket", lambda m: sock)
+        monkeypatch.setattr(adviser, "LUNA_SOCKET", tmp_path / "g.sock")
         monkeypatch.setenv("SPREEAIR_ADVISERS", model + ",invalid")
         assert adviser.available() == []
         try:

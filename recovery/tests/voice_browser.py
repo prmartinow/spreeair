@@ -128,7 +128,7 @@ async def run(root):
         os.environ["SPREEAIR_ADVISER"] = adviser.LUNA
         os.environ["SPREEAIR_ADVISERS"] = adviser.LUNA
         os.environ["SPREEAIR_PLANNERS"] = adviser.LUNA
-        adviser.socket = lambda model: browser_voice.DESK
+        adviser.LUNA_SOCKET = Path(browser_voice.DESK)
 
         async def choose(model, facts):
             assert model == adviser.LUNA and facts["choices"] == [

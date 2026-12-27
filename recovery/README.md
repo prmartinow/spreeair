@@ -501,21 +501,50 @@ leave the desk for advice. Each distinct projection is attempted once per intera
 clears pending advice. Interrupted and rejected requests have no automatic retry.
 
 Configure only the web process with SPREEAIR_ADVISERS as a comma-separated subset of the exact IDs
-in app/adviser.py. Mount only its dedicated protected service sockets for UID 10001.
-The eight OpenRouter models use /reasoning/bifrost.sock with a separate SpreeAir rolling
-USD 2 per 24 hours including outstanding holds. gpt-6-luna uses /reasoning/omnigent.sock
-with high reasoning enforced by Omnigent on the existing subscription. No app API keys.
-Require verified service enforcement and caller isolation before enabling each route.
-The private POST /v1/chat/completions has a fixed instruction, structured user facts, no stream,
-no tools and max_tokens 96. Only an eligible exact label in one completed answer for the requested
-model is rendered, using local English or German wording. The 15-second adviser timeout never
-limits calls. Omit the setting and remove mounts to return to local checks. Leave prior holds intact.
+in app/adviser.py. Luna High continues over /reasoning/omnigent.sock on the existing
+subscription with reasoning enforced by Omnigent. Keep that server selection during
+the migration. The eight OpenRouter IDs have no local relay or socket fallback.
+
+### Private AgentGateway client (VEGA-705, disabled by default)
+
+This source change grants no access. Before any rollout, confirm the listener,
+certificate SAN, exact unprefixed model IDs on request and response, and the
+private POST /bifrost/v1/chat/completions contract with AgentGateway and Bifrost
+on VEGA-701. The offline fixture proposes the following binding.
+
+- Web only, UID 10001. Set SPREEAIR_AGENTGATEWAY_ORIGIN to
+  `https://agentgateway.vega-agentgateway.svc.cluster.local:<port>` with
+  the confirmed numeric listener port. No path, proxy, redirects or userinfo.
+  A different DNS name or model alias requires a reviewed contract update.
+- Project the dedicated SpreeAir web mTLS files read-only under
+  `/run/spreeair/agentgateway/` as `ca.crt`, `tls.crt` and `tls.key`.
+  Only the mounted CA is trusted. The client reloads these files per request.
+  Never mount provider keys, operator credentials or another application's identity.
+  Keep all gateway settings and mounts off the booking agent and voice worker.
+- Keep SPREEAIR_AGENTGATEWAY_ENABLED unset until the owners prove the exact web
+  identity, isolation, revocation, per-model admission, immutable accounting,
+  price and balance guards, the rolling USD 2 per 86,400 seconds including every
+  hold, lower limits, six reservations per minute, expiry and withdrawal. Only
+  the value `1` enables the client. An exact server selection and allowlist entry
+  are also required. The flag cannot open service admission.
+- Bind caller policy to the authenticated leaf on the gateway. Require enforcement
+  of the fixed prompt and categorical facts, model, cap, single attempt, 12-second
+  service deadline and zero fallback on the shared path. No browser headers or
+  caller identifiers are forwarded. The web client uses a 15-second outer deadline,
+  non-streaming JSON, no tools, and a single completed answer for the requested
+  ID. Only eligible labels become local English or German guidance.
+- For withdrawal, close server admission first, drain and reconcile any intents,
+  unset both gateway settings, remove the web projection and restore the prior
+  Luna settings or local checks. If an image inverse is needed, K3s restores the
+  previous web and booking image pair and peer bindings under its release locks.
+  Preserve the current ledger, all pending holds and journals. Keep the retired
+  connector absent. No automatic replay or reactivation of the comparison.
 
 ## Integrated case guidance, recovery and handoff
 
 Upgrade the web and private booking agent together from the same chat image
 and the dedicated Opal worker from the same commit. Preserve both journals,
-case storage, role locks, SID checks, web-only adviser sockets, consent, real
+case storage, role locks, SID checks, web-only adviser bindings, consent, real
 credential validity and prepaid metering. No new grants or public endpoints.
 The agent adds a directory index beside existing operations. Only newly
 indexed fictional requests appear as timestamp and outcome in Passengers.
@@ -578,7 +607,7 @@ a simple comparison or 4,096 for a connection, baggage, complaint or no match
 under a day or departure restriction. These are experimental upper bounds
 including any hidden reasoning. The separate Luna High and single-question
 wire formats keep their 96-token setting. No browser selection or effort
-override is available. The private connector independently checks the projection,
+override is available. The shared service must independently check the projection,
 cap, route, funding and deadline. Only a normalized stop with valid labels
 may yield guidance. The desk retains responsibility for consent and actions.
 
