@@ -103,6 +103,7 @@ async def run(root):
     if spoken:
         browser_voice.DESK = str(root / "voice.sock")
 
+        os.environ["SPREEAIR_ADVISER"] = adviser.LUNA
         os.environ["SPREEAIR_ADVISERS"] = adviser.LUNA
         os.environ["SPREEAIR_PLANNERS"] = adviser.LUNA
         adviser.socket = lambda model: browser_voice.DESK

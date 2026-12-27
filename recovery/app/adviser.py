@@ -8,7 +8,6 @@ from pathlib import Path
 
 import httpx
 
-from core.session import Denied
 from domains.spreeair.assistance import valid_goals
 from domains.spreeair.service import phrase
 
@@ -98,10 +97,10 @@ def available():
     return active
 
 
-def selected(value):
-    if value != "" and value not in available():
-        raise Denied()
-    return value
+def configured():
+    """Only the web service chooses a model. An unavailable route stays local."""
+    model = os.getenv("SPREEAIR_ADVISER", "")
+    return model if model and model in available() else ""
 
 
 def project(reply, inventory=None):

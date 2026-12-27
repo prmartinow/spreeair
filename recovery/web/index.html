@@ -80,13 +80,7 @@
         </div>
         <div class="panel">
           <div id="fault" role="alert"></div>
-          <div id="adviserField" hidden>
-            <label for="adviser" data-en="Background adviser">Hintergrundassistenz</label>
-            <select id="adviser" autocomplete="off" aria-describedby="adviserInfo">
-              <option value="" data-en="Local checks only">Nur lokale Prüfung</option>
-            </select>
-            <small id="adviserInfo" data-en="Optional. The selected model receives fictional constraints only. No audio or names.">Optional. Das gewählte Modell erhält nur fiktive Vorgaben. Kein Ton, keine Namen.</small>
-          </div>
+          <small id="advicePrivacy" hidden data-en="Background advice uses fictional trip constraints only. No names or audio are sent to the adviser.">Die Hintergrundassistenz erhält nur fiktive Reisevorgaben, keine Namen oder Audiodaten.</small>
           <div id="advice" role="status" hidden></div>
           <button type="button" id="openVoice" hidden data-en="Call Opal">Opal anrufen</button>
           <!-- voice -->

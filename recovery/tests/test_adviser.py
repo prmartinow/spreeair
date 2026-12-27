@@ -9,7 +9,6 @@ from aiohttp import web
 
 from app import adviser
 from app.browser_voice import VoiceOffer
-from core.session import Denied
 
 CASE = {
     "state": "context",
@@ -39,8 +38,15 @@ def test_adviser_projection():
         {"goals": {"day": "unsafe"}},
     ):
         assert adviser.project({**CASE, **changes}) is None
-    with pytest.raises(Denied):
-        adviser.selected("other")
+
+
+def test_operator_selection(monkeypatch):
+    monkeypatch.setattr(adviser, "available", lambda: [adviser.LUNA])
+    for unavailable in ("", "other", adviser.MODELS[0], adviser.LUNA + ",other"):
+        monkeypatch.setenv("SPREEAIR_ADVISER", unavailable)
+        assert adviser.configured() == ""
+    monkeypatch.setenv("SPREEAIR_ADVISER", adviser.LUNA)
+    assert adviser.configured() == adviser.LUNA
 
 
 @pytest.mark.parametrize(
@@ -85,7 +91,8 @@ def test_adviser_socket(tmp_path, monkeypatch, model, answer):
         try:
             await web.UnixSite(runner, sock).start()
             assert adviser.available() == [model]
-            item = adviser.Adviser(adviser.selected(model))
+            monkeypatch.setenv("SPREEAIR_ADVISER", model)
+            item = adviser.Adviser(adviser.configured())
             item.start(CASE, "en", 0)
             await item.task
             assert (

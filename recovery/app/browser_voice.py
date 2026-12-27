@@ -12,7 +12,7 @@ import aiohttp
 from aiohttp import web
 
 from app import rebooking
-from app.adviser import Adviser, available, planning_enabled
+from app.adviser import Adviser, planning_enabled
 from app.demo import HOST
 from core.playout import Playout
 from core.session import Denied
@@ -304,7 +304,6 @@ class BrowserVoice:
         # Only the protected POST document is allowed to capture audio.
         # Keep the existing tab-scoped session entirely in memory.
         desk = HTML.read_text()
-        models = ",".join(available()) if self.spoken else ""
         html = (
             HTML.with_name("index.html")
             .read_text()
@@ -313,7 +312,7 @@ class BrowserVoice:
             .replace("<!-- voice -->", desk)
             .replace(
                 '<html lang="en">',
-                f'<html lang="{lang}" data-demo="chat" data-language="{lang}" data-adviser="{model}" data-advisers="{models}" data-nonce="{nonce}" data-competition="{int(competition_enabled())}" data-rebook="{int(rebooking_enabled())}" data-spoken="{int(self.spoken)}" data-profile="{self.profile}" data-page="{page}" data-generation="{call.generation}">',
+                f'<html lang="{lang}" data-demo="chat" data-language="{lang}" data-adviser="{model}" data-nonce="{nonce}" data-competition="{int(competition_enabled())}" data-rebook="{int(rebooking_enabled())}" data-spoken="{int(self.spoken)}" data-profile="{self.profile}" data-page="{page}" data-generation="{call.generation}">',
             )
         )
         res = web.Response(text=html, content_type="text/html")

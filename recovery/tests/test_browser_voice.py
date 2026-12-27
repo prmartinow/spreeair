@@ -97,6 +97,8 @@ def test_bound_voice(tmp_path):
             page = login["page"]
             form = {"page": page, "generation": "0", "lang": "en"}
             await post("voice/", 403, data=form | {"generation": "1"})
+            await post("voice/", 403, data=form | {"adviser": ""})
+            await post("voice/", 403, data=form | {"adviser": "gpt-6-luna"})
 
             nonce = ""
 

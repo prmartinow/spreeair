@@ -19,6 +19,7 @@ if(demo){
 }
 let desk=null, competition=false, caseNote="";
 function guideBooking(){
+  $("advicePrivacy").hidden=false;
   copy("#privacy","Use a test passenger. Try “tomorrow only”, “either day” or “callback in the afternoon”. Use the offered number in “Rebook SPR 23”. Confirm only after the full question. Ask for “Status” or “Callback status” to check the result. Fictional case preferences persist after logout. No real callbacks.","Nutze eine Testrolle. Probiere „nur morgen“, „beide Tage“ oder „Rückruf am Nachmittag“. Nenne die angebotene Nummer wie in „Umbuchen SPR 23“. Bestätige erst nach der vollständigen Frage. Prüfe „Status“ oder „Rückrufstatus“. Fiktive Fallwünsche bleiben nach Abmeldung gespeichert. Keine echten Anrufe.");
   copy("footer div","Competition API · Test bookings","Wettbewerbs-API · Testbuchungen");
 }
@@ -74,16 +75,6 @@ function failure(e){
   if(e.message==="403"){clearPage();return}
   $("fault").textContent=tr("Connection interrupted. Try again.","Verbindung unterbrochen. Versuche es erneut.");
 }
-function advisers(models=[]){
-  const menu=$("adviser");
-  menu.replaceChildren(menu.options[0]);
-  for(const name of models)menu.add(new Option(name==="gpt-6-luna"?"GPT Luna · High":name,name));
-  menu.value="";
-  $("adviserField").hidden=!models.length;
-}
-function selectedAdviser(){
-  return $("adviser").value?{adviser:$("adviser").value}:{};
-}
 function showAdvice(value){
   $("advice").hidden=!value;
   $("advice").textContent=value?tr("Background advice","Hintergrundhinweis")+" · "+value:"";
@@ -102,7 +93,6 @@ $("login").onsubmit=async e=>{
       copy("#privacy","Use a fictional name, birth year and home city from Passengers. We check the competition API for current alternatives. No bookings. End the session to clear your chat.","Nutze Name, Geburtsjahr und Wohnort aus den fiktiven Testrollen unter Passagiere. Die Wettbewerbs-API liefert aktuelle Alternativen. Keine Buchungen. Abmelden löscht den Chat.");
       copy("footer div","Competition API · Read only","Wettbewerbs-API · Nur Auskunft");
     }
-    advisers(d.advisers);
     if(d.rebook)guideBooking();
     page=d.page; generation=d.generation; $("gate").hidden=true; $("workspace").hidden=false;
     $("error").textContent=""; $("code").value=""; show("hotline"); draw();
@@ -204,7 +194,6 @@ function renderCall(){
   $("hangup").querySelector("span").textContent=$("miniEnd").textContent=x?.chat?
     tr("End chat","Chat beenden"):tr("End call","Auflegen");
   $("openVoice").disabled=!!x;
-  $("adviserField").hidden=!!x||$("adviser").options.length<2;
   $("setup").hidden=!!x;$("active").hidden=!x;$("mini").hidden=!x||panel==="hotline";
   $("miniMute").hidden=$("mute").hidden=$("interrupt").hidden=!x||x.chat;
   $("resume").hidden=!x?.paused;$("mute").disabled=$("miniMute").disabled=!!x?.paused;
@@ -328,7 +317,7 @@ $("setup").onsubmit=async e=>{
   const x=current={chat,muted:false,paused:false,last:0,start:performance.now()};
   try{
     if(!chat){x.context=new AudioContext();await x.context.resume()}
-    const d=await request("start",{...selectedAdviser(),consent:true,mode:chat?"chat":"voice",lang:$("language").value});
+    const d=await request("start",{consent:true,mode:chat?"chat":"voice",lang:$("language").value});
     generation=d.generation;x.native=!!d.native;
     renderCall();draw();watch(x);await media(x,d);
   }catch(err){await end();failure(err)}
@@ -361,7 +350,6 @@ $("miniMute").onclick=$("mute").onclick=async()=>{
 };
 function reset(){
   showAdvice("");
-  $("adviser").value="";
   caseNote="";
   $("inspection").replaceChildren();
   if(panel==="directory")renderTable();
@@ -379,7 +367,7 @@ $("openVoice").onclick=()=>{
   $("openVoice").disabled=true;
   const form=document.createElement("form");
   Object.assign(form,{action:"/spreeair/voice/",method:"post"});
-  for(const [name,value] of Object.entries({...selectedAdviser(),page,generation,lang:$("language").value})){
+  for(const [name,value] of Object.entries({page,generation,lang:$("language").value})){
     const input=document.createElement("input");
     Object.assign(input,{type:"hidden",name,value});
     form.append(input);
@@ -390,7 +378,6 @@ function clearPage(){
   desk?.stop();
   $("openVoice").hidden=true;
   $("openVoice").textContent=tr("Call Opal","Opal anrufen");
-  advisers();
   page="";generation=0;directory=[];opened.clear();scroll.clear();
   $("rows").replaceChildren();$("search").value="";$("sort").value="name";
   reset();$("workspace").hidden=true;$("gate").hidden=false;
@@ -480,8 +467,6 @@ async function openDesk(data){
   $("language").dispatchEvent(new Event("change"));
   $("gate").hidden=true;
   $("workspace").hidden=false;
-  advisers(data.advisers?.split(",").filter(Boolean));
-  $("adviserField").hidden=true;
   $("setup").hidden=true;
   $("language").disabled=true;
   show("hotline");
@@ -506,7 +491,6 @@ async function openDesk(data){
     if(paused && savedPage===page){
       show("hotline");
       $("openVoice").textContent=tr("Resume Opal","Opal fortsetzen");
-      $("adviser").value=data.adviser||"";
     }
     $("fault").textContent=reason;
   }

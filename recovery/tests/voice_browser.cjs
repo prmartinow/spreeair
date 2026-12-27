@@ -32,9 +32,8 @@ const assert=require("node:assert/strict");
     assert.equal(await main.inputValue("#language"),"en");
     assert.equal(await main.textContent('[data-panel="directory"]'),"Passengers");
     if(process.env.SPREEAIR_VOICE_REBOOK==="1"){
-      await main.waitForSelector("#adviser");
-      assert.equal(await main.inputValue("#adviser"),"");
-      await main.selectOption("#adviser","gpt-6-luna");
+      assert.equal(await main.locator("#adviser").count(),0);
+      await main.waitForSelector("#advicePrivacy");
     }
     const voice=main;
     await main.click("#openVoice");

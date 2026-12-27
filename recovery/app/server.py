@@ -137,8 +137,6 @@ def build(root, password, *, native_factory=None, demo=False, browser_voice=None
             if demo and competition_enabled():
                 info["competition"] = True
                 info["rebook"] = rebooking_enabled()
-                if info["rebook"] and (models := adviser.available()):
-                    info["advisers"] = models
             if browser_voice and browser_voice.available():
                 info["voice"] = browser_voice.profile
             return web.json_response(info)
@@ -152,9 +150,6 @@ def build(root, password, *, native_factory=None, demo=False, browser_voice=None
         gen = data.pop("generation", None)
         if type(gen) != int:
             raise Denied()
-        model = (
-            adviser.selected(data.pop("adviser", "")) if demo and op == "start" else ""
-        )
         schema = {
             "directory": set(),
             "start": {"lang", "mode", "consent"},
@@ -234,7 +229,8 @@ def build(root, password, *, native_factory=None, demo=False, browser_voice=None
                 if browser_voice:
                     browser_voice.stop(page)
                 x = instance.open(call, data["mode"], data["lang"])
-                x.adviser.model = model
+                if demo and rebooking_enabled():
+                    x.adviser.model = adviser.configured()
                 try:
                     ticket = await x.connect()
                 except Exception:
@@ -447,10 +443,7 @@ def build(root, password, *, native_factory=None, demo=False, browser_voice=None
                 raise Denied()
             data = await req.post()
             fields = {"page", "generation", "lang"}
-            if len(data) != len(set(data)) or set(data) not in (
-                fields,
-                fields | {"adviser"},
-            ):
+            if len(data) != len(set(data)) or set(data) != fields:
                 raise Denied()
             page = runtime.pages.key(data["page"])
             async with lock_for(page):
@@ -459,7 +452,9 @@ def build(root, password, *, native_factory=None, demo=False, browser_voice=None
                     call,
                     data["lang"],
                     data["page"],
-                    adviser.selected(data.get("adviser", "")),
+                    adviser.configured()
+                    if browser_voice.spoken and browser_voice.profile == "preview"
+                    else "",
                 )
                 req[VOICE_PAGE] = True
                 return response

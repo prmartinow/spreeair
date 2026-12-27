@@ -71,6 +71,17 @@ def test_demo(tmp_path, length):
                 consent=False,
                 status=403,
             )
+            for override in ("", "gpt-6-luna"):
+                await post(
+                    "start",
+                    a,
+                    generation=0,
+                    mode="chat",
+                    lang="en",
+                    consent=True,
+                    adviser=override,
+                    status=403,
+                )
             chat = await post(
                 "start", a, generation=0, mode="chat", lang="en", consent=True
             )

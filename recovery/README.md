@@ -487,8 +487,12 @@ No new environment variables, grants or persistence mounts are required.
 
 ## Optional background adviser
 
-On the protected competition desk choose one adviser before starting chat or opening Opal.
-Local checks are the default. Advice appears as a separate question in the page and, during calls, as an event in Developer.
+The web operator sets SPREEAIR_ADVISER to one exact available model on the web process.
+For GPT Luna High set SPREEAIR_ADVISER=gpt-6-luna with the matching Omnigent route
+in SPREEAIR_ADVISERS and SPREEAIR_PLANNERS. Changes apply to new sessions.
+Missing, unknown or unavailable selections use local checks. The browser has no
+model selector. Both chat start and voice POST reject client adviser fields.
+Advice appears as a separate question in the page and, during calls, as an event in Developer.
 It does not become an Opal utterance, transcript entry, offer, confirmation or tool request.
 After identity verification, the private booking agent supplies structured trip status and preferences.
 The web process independently projects only day flexibility and flags for departure limit, connection,
