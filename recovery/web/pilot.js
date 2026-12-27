@@ -43,7 +43,7 @@ const labels={
   interrupt:["Interrupted","Unterbrochen"],receipt:["Outcome","Ergebnis"],verified:["Verified","Bestätigt"],
   playback:["Playback","Wiedergabe"],started:["Audio queued","Audio bereit"],signal:["Browser audio detected","Audiosignal im Browser"],error:["Unavailable","Nicht verfügbar"],
   confirmed:["Confirmed","Bestätigt"],pending:["Pending","Ausstehend"],unknown:["Unknown","Unbekannt"],
-  exercise:["Test role","Testrolle"],stranded:["Stranded","Gestrandet"],rejected:["Rejected","Abgelehnt"],bags:["Baggage","Gepäck"],
+  directory:["View only","Nur Ansicht"],exercise:["Test role","Testrolle"],stranded:["Stranded","Gestrandet"],rejected:["Rejected","Abgelehnt"],bags:["Baggage","Gepäck"],
   flight:["Flight change","Umbuchung"],rail:["Train voucher","Bahngutschein"],callback:["Callback","Rückruf"],
   alternatives:["Alternative flights","Ersatzflüge"],route:["Route","Route"],"direct-rail":["Direct train","Direktzug"],sent:["Sent","Gesendet"],open:["Open","Offen"],ready:["Ready","Bereit"]
 };
@@ -128,7 +128,14 @@ async function refresh(){
 }
 function renderTable(){
   const q=$("search").value.trim().toLowerCase(),sort=$("sort").value;
-  const list=directory.filter(r=>[r.name,r.year,r.birthplace,r.city,r.flight,r.destination,label(r.status)]
+  const full=competition&&directory.some(r=>r.status==="directory");
+  $("roleFilter").hidden=!full;
+  if(competition){
+    $("directoryHint").textContent=full
+      ? tr("AgentDesk snapshot. Use a passenger marked Test role for chat or voice. Browsing never selects a caller.","AgentDesk-Momentaufnahme. Nutze für Chat oder Anruf eine Testrolle. Beim Durchsehen wird niemand ausgewählt.")
+      : tr("Showing the available test roles only. Browsing never selects a caller.","Nur die verfügbaren Testrollen werden angezeigt. Beim Durchsehen wird niemand ausgewählt.");
+  }
+  const list=directory.filter(r=>(!full||!$("rolesOnly").checked||r.status==="exercise")&&[r.name,r.year,r.birthplace,r.city,r.flight,r.destination,label(r.status)]
     .join(" ").toLowerCase().includes(q)).sort((a,b)=>a[sort].localeCompare(b[sort]));
   $("count").textContent=tr("Passengers","Passagiere")+" · "+list.length+" / "+directory.length;
   const rows=document.createDocumentFragment();
@@ -136,7 +143,8 @@ function renderTable(){
   for(const [position,r] of list.entries()){
     const row=node("tr",""),cell=node("td","");
     const key=JSON.stringify([r.name,r.year,r.city,r.flight]);
-    const note=competition&&r.status==="exercise"&&caseNote.startsWith(r.flight+" · ")?caseNote:"";
+    const note=competition&&r.status==="exercise"&&caseNote.startsWith(r.flight+" · ")
+      &&directory.filter(other=>other.status==="exercise"&&other.flight===r.flight).length===1?caseNote:"";
     const expandable=r.history.length||r.callback||note;
     const expanded=expandable&&opened.has(key);
     if(expandable){
@@ -175,7 +183,7 @@ function renderTable(){
   }
   $("rows").replaceChildren(rows);
 }
-$("search").oninput=$("sort").onchange=renderTable;
+$("search").oninput=$("sort").onchange=$("rolesOnly").onchange=renderTable;
 function show(id){
   scroll.set(panel,window.scrollY);panel=id;
   for(const btn of document.querySelectorAll("[data-panel]")){
@@ -379,7 +387,7 @@ function clearPage(){
   $("openVoice").hidden=true;
   $("openVoice").textContent=tr("Call Opal","Opal anrufen");
   page="";generation=0;directory=[];opened.clear();scroll.clear();
-  $("rows").replaceChildren();$("search").value="";$("sort").value="name";
+  $("rows").replaceChildren();$("search").value="";$("sort").value="name";$("rolesOnly").checked=false;
   reset();$("workspace").hidden=true;$("gate").hidden=false;
 }
 function stopUpdates(){if(current){current.ending=true;clearTimeout(current.timer)}}

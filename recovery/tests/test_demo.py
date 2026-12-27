@@ -132,3 +132,65 @@ def test_entry_limit_and_recovery(tmp_path, monkeypatch):
             assert (await submit("incorrect")).status == 503
 
     asyncio.run(verify())
+
+
+def test_private_directory(tmp_path, monkeypatch):
+    import json
+
+    from app import server
+    from domains.spreeair.cases import ROLES
+
+    source = tmp_path / "passengers.json"
+    monkeypatch.setattr(server, "DIRECTORY", source)
+    monkeypatch.setenv("SPREEAIR_COMPETITION", "read")
+    role = ROLES[0]
+    sample = {
+        "name": role.name,
+        "year": role.year,
+        "city": role.city,
+        "flight": role.original,
+        "destination": role.destination,
+    }
+    other = {**sample, "city": "Kiel", "birthplace": "Bremen"}
+
+    def write(rows, total=2):
+        source.write_text(json.dumps({"total": total, "rows": rows}))
+
+    async def verify():
+        password = secrets.token_hex(16)
+        headers = {"Host": "demo.p12w.xyz", "Origin": "https://demo.p12w.xyz"}
+        async with TestClient(
+            TestServer(build(tmp_path, password, demo=True))
+        ) as client:
+
+            async def post(op, code=200, **body):
+                res = await client.post(
+                    "/spreeair/api/" + op, headers=headers, json=body
+                )
+                assert res.status == code
+                assert "no-store" in res.headers["Cache-Control"]
+                return await res.json()
+
+            write([other, sample])
+            await post("directory", 403, generation=0)
+            page = await post("entry", password=password)
+            headers["X-Page"] = page["page"]
+            rows = await post("directory", generation=0)
+            assert rows[0] == dict(other, status="directory", history=[])
+            assert rows[1] == dict(sample, status="exercise", history=[])
+            await post("directory", 403, generation=0, passenger=1)
+            write([sample, sample])
+            assert all(
+                row["status"] == "directory"
+                for row in await post("directory", generation=0)
+            )
+            write([other], total=2)
+            assert len(await post("directory", generation=0)) == len(ROLES)
+            write([dict(sample, id="excluded"), other])
+            assert len(await post("directory", generation=0)) == len(ROLES)
+            source.unlink()
+            assert len(await post("directory", generation=0)) == len(ROLES)
+            await post("logout", generation=0)
+            await post("directory", 403, generation=0)
+
+    asyncio.run(verify())

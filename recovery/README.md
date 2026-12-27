@@ -546,3 +546,22 @@ and provider shutdown independently. Resume Opal requires a new click, consent,
 valid funding and reverification. No automatic reconnect. Keep the existing
 cooldown and all liabilities. Roll back the images together with the prior
 adviser settings and retain both the additive index and all journal rows.
+
+## AgentDesk passenger directory
+
+The protected competition web app can read a complete fictional AgentDesk
+snapshot from a read-only mount at `/directory/passengers.json`. Keep that
+mount private to web and withdraw it with the source authorization. Never
+include credentials, cookies, IDs, transcripts, or booking history in the file
+or image. The trusted exporter checks all pages against the source count and
+publishes atomically. The UTF-8 object has an integer `total` and a `rows`
+array. Each row has only string fields `name`, `year` (four digits), `city`
+(home city), `flight` (original SPR number), `destination` (IATA) and, only
+where explicit, `birthplace`. Missing birthplace stays unavailable.
+
+Only the admitted directory request reads this file. Missing, invalid or
+incomplete snapshots leave the existing test roles visible with a notice.
+Identical projected passengers remain separate. Only unique matches across all
+five required fields receive the existing test role and its scoped activity.
+The table cannot select a caller, extend action permissions or feed the adviser.
+To revert, withdraw the mount and restore the previous image and peer pins.

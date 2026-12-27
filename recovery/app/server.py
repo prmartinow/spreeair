@@ -4,8 +4,10 @@ import asyncio
 import collections
 import contextlib
 import hmac
+import json
 import math
 import os
+import re
 import secrets
 import tempfile
 import time
@@ -48,6 +50,56 @@ async def private(req, handler):
         }
     )
     return res
+
+
+DIRECTORY = Path("/directory/passengers.json")
+
+
+def passenger_directory(exercises):
+    """Overlay test activity only on a unique, exact match in the private snapshot."""
+    try:
+        with DIRECTORY.open("rb") as source:
+            data = json.loads(source.read(1024 * 1024))
+        rows = data["rows"]
+        if (
+            type(rows) is not list
+            or not rows
+            or type(data["total"]) is not int
+            or len(rows) != data["total"]
+            or set(data) != {"total", "rows"}
+        ):
+            return exercises
+        fields = {"name", "year", "city", "flight", "destination"}
+        for row in rows:
+            if type(row) is not dict or set(row) not in (
+                fields,
+                fields | {"birthplace"},
+            ):
+                return exercises
+            if any(
+                type(s) is not str
+                or not s.isprintable()
+                or not s.strip()
+                or len(s) > 120
+                for s in row.values()
+            ):
+                return exercises
+            if (
+                not re.fullmatch(r"[0-9]{4}", row["year"])
+                or not re.fullmatch(r"SPR ?[0-9]{1,5}", row["flight"])
+                or not re.fullmatch(r"[A-Z]{3}", row["destination"])
+            ):
+                return exercises
+            row["flight"] = row["flight"].replace(" ", "")
+            row.update(status="directory", history=[])
+    except (OSError, KeyError, TypeError, ValueError, RecursionError):
+        return exercises
+
+    for role in exercises:
+        matches = [r for r in rows if all(r[k] == role[k] for k in fields)]
+        if len(matches) == 1:
+            matches[0].update(role)
+    return rows
 
 
 def validate_entry_code(password):
@@ -209,6 +261,8 @@ def build(root, password, *, native_factory=None, demo=False, browser_voice=None
                     await asyncio.gather(
                         *(history(r, row) for r, row in zip(ROLES, rows, strict=True))
                     )
+                if demo and competition_enabled():
+                    rows = passenger_directory(rows)
                 return web.json_response(rows)
             x = instance.active.get(page)
             if op in ("end", "logout"):

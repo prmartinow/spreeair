@@ -47,7 +47,9 @@ td button[aria-expanded=true]::before {content:"▾"}
 #interrupt {margin:0 auto 10px;color:#ff9c8b}
 #directory,#developer {margin:30px auto 60px}
 .filters,#filter {margin:16px 0}
-.filters input {max-width:520px;flex:1}
+.filters input[type=search] {max-width:520px;flex:1}
+#roleFilter input {width:auto;accent-color:var(--action)}
+#roleFilter {cursor:pointer;font-size:14px}
 .filters select {max-width:125px}
 table {border-collapse:collapse;width:100%;text-align:left}
 th,td,#events details {padding:16px;border-bottom:1px solid var(--edge);overflow-wrap:anywhere}

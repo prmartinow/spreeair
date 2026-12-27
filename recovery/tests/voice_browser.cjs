@@ -79,6 +79,13 @@ const assert=require("node:assert/strict");
     await voice.click('[data-panel="directory"]');
     await voice.waitForSelector("#rows tr");
     if(spoken){
+      assert.equal(await voice.locator("#rows tr").count(),240);
+      assert.equal(await voice.locator("#rows button").count(),1);
+      await voice.fill("#search","Sample 234");
+      assert.match(await voice.textContent("#rows"),/1995BremenKiel/);
+      assert.equal(await voice.locator("#rows button").count(),0);
+      await voice.fill("#search","");
+      await voice.check("#rolesOnly");
       assert.equal(await voice.locator("#rows tr").count(),5);
       assert.equal(await voice.locator("#rows button").count(),1);
       await voice.fill("#search","2001");

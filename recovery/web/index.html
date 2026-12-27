@@ -48,11 +48,13 @@
       </div>
       <div id="directory" class="view" hidden>
         <h1 data-en="Passengers">Passagiere</h1>
-        <p data-en="Fictional details for role-play. Browsing does not identify you to the assistant.">Fiktive Angaben zum Üben. Die Assistenz sieht nicht, wen du anschaust.</p>
+        <p id="directoryHint" data-en="Fictional details for role-play. Browsing does not identify you to the assistant.">Fiktive Angaben zum Üben. Die Assistenz sieht nicht, wen du anschaust.</p>
         <div class="filters"><input type="search" id="search" data-placeholder="Search passengers" data-aria="Search passengers" placeholder="Passagiere suchen" aria-label="Passagiere suchen">
-          <select id="sort" aria-label="Sortieren" data-aria="Sort"><option value="name" data-en="Name">Name</option><option value="flight" data-en="Flight">Flug</option><option value="status" data-en="Status">Status</option></select></div>
-        <section><table><thead><tr><th data-en="Passenger">Passagier</th><th data-en="Birth year">Geburtsjahr</th><th data-en="Birthplace">Geburtsort</th><th data-en="Home city">Wohnort</th><th data-en="Flight & route">Flug und Ziel</th><th>Status</th></tr></thead><tbody id="rows"></tbody></table></section>
+          <select id="sort" aria-label="Sortieren" data-aria="Sort"><option value="name" data-en="Name">Name</option><option value="flight" data-en="Flight">Flug</option><option value="status" data-en="Status">Status</option></select>
+          <label id="roleFilter" hidden><input type="checkbox" id="rolesOnly"> <span data-en="Test roles only">Nur Testrollen</span></label>
+        </div>
         <p id="count" role="status"></p>
+        <section><table><thead><tr><th data-en="Passenger">Passagier</th><th data-en="Birth year">Geburtsjahr</th><th data-en="Birthplace">Geburtsort</th><th data-en="Home city">Wohnort</th><th data-en="Flight & route">Flug und Ziel</th><th>Status</th></tr></thead><tbody id="rows"></tbody></table></section>
       </div>
       <div id="developer" class="view" hidden>
         <h1 data-en="Developer">Entwickler</h1>

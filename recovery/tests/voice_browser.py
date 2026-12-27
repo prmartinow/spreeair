@@ -1,6 +1,7 @@
 """Loopback TLS/WSS on the production origin in a networkless namespace."""
 
 import asyncio
+import json
 import os
 import secrets
 import socket
@@ -13,8 +14,9 @@ import aiohttp
 from aiohttp import web
 
 from adapters import journal
-from app import adviser, browser_voice, rebooking
+from app import adviser, browser_voice, rebooking, server
 from app.server import build
+from domains.spreeair.cases import ROLES
 from tests.test_browser_voice import mock
 
 
@@ -103,6 +105,29 @@ async def run(root):
     if spoken:
         browser_voice.DESK = str(root / "voice.sock")
 
+        rows = [
+            {
+                "name": r.name,
+                "year": r.year,
+                "city": r.city,
+                "flight": r.original,
+                "destination": r.destination,
+            }
+            for r in ROLES
+        ]
+        rows.extend(
+            {
+                "name": f"Sample {i}",
+                "year": "1995",
+                "city": "Kiel",
+                "flight": "SPR 81",
+                "destination": "PMI",
+                "birthplace": "Bremen",
+            }
+            for i in range(235)
+        )
+        server.DIRECTORY = root / "passengers.json"
+        server.DIRECTORY.write_text(json.dumps({"total": len(rows), "rows": rows}))
         os.environ["SPREEAIR_ADVISER"] = adviser.LUNA
         os.environ["SPREEAIR_ADVISERS"] = adviser.LUNA
         os.environ["SPREEAIR_PLANNERS"] = adviser.LUNA
@@ -141,7 +166,9 @@ async def run(root):
             }
 
         rebooking.ask = ask
-    async with mock(root, duration=duration, profile="preview", observer=observer, ready_delay=0.4) as (
+    async with mock(
+        root, duration=duration, profile="preview", observer=observer, ready_delay=0.4
+    ) as (
         voice,
         seen,
     ):
