@@ -17,7 +17,7 @@ from pathlib import Path
 from aiohttp import web
 
 from adapters import journal
-from app import adviser
+from app import adviser, telemetry
 from app.runtime import Runtime
 from core.session import Denied
 from domains.spreeair.cases import ROLES, competition_enabled, rebooking_enabled
@@ -428,13 +428,32 @@ def build(root, password, *, native_factory=None, demo=False, browser_voice=None
                 ):
                     discard(page)
 
+    diagnostics = telemetry.Diagnostics()
+
+    @web.middleware
+    async def measure(req, handler):
+        token = telemetry.CURRENT.set(diagnostics)
+        try:
+            return await handler(req)
+        finally:
+            telemetry.CURRENT.reset(token)
+
     async def resources(app):
         if studio:
             await studio.start()
+        # Only the persistent rehearsal runtime owns active LiveKit intervals.
+        # The protected web demo has disposable per-page databases.
+        if not demo:
+            duration = telemetry.Sender(telemetry.DURATION)
+            if duration.enabled:
+                runtime.outbox.sender = duration
         task = asyncio.create_task(sweep())
         try:
             yield
         finally:
+            await diagnostics.traces.close()
+            if runtime.outbox.sender:
+                await runtime.outbox.sender.close()
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
             for s in instances():
@@ -471,7 +490,7 @@ def build(root, password, *, native_factory=None, demo=False, browser_voice=None
     if demo:
         from app.demo import VOICE_PAGE, protected
     app = web.Application(
-        middlewares=[protected if demo else private], client_max_size=8192
+        middlewares=[protected if demo else private, measure], client_max_size=8192
     )
     if demo:
 

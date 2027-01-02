@@ -291,7 +291,7 @@ function update(x,d){
   x.speech=d.speech;
   if(x.audio && x.speech && x.speech!==x.cleared)x.audio.muted=false;
   $("models").textContent=tr("Models","Modelle")+" · "+d.models.join(" / ");
-  $("metrics").textContent=(d.usage.measured_ms/1000).toFixed(1)+" s "+(d.usage.export==="local"?tr("local","lokal"):tr("export unknown","Export unbekannt"))+tr(" · Provider cost unavailable · Audio frames "," · Anbieterkosten unbekannt · Audioframes ")+(d.input??"–");
+  $("metrics").textContent=(d.usage.measured_ms/1000).toFixed(1)+" s "+(d.usage.export==="local"?tr("local","lokal"):d.usage.export==="pending"?tr("pending","ausstehend"):tr("export unknown","Export unbekannt"))+tr(" · Provider cost unavailable · Audio frames "," · Anbieterkosten unbekannt · Audioframes ")+(d.input??"–");
   $("goals").textContent=Object.values(d.goals).map(g=>label(g.target)+" · "+label(g.status)).join(" / ");
   for(const ev of d.events){
     if(ev.id<=x.last)continue;

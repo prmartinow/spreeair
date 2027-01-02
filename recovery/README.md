@@ -52,7 +52,7 @@ The first command drives a synthetic Chromium microphone through the native Opal
 | Eligibility | [Competition tests](tests/test_receiver.py) | A mock receiver accepts only verification, rules and alternatives. It reuses the parent checkout's strike policy, requires an active trusted session, checks the trip again and projects only eligible options. No network listener, real source timestamp validation or production claim service. |
 | Reasoning | [Structured response tests](tests/test_responses.py) | Mock transport with one request and no history, tools or retries. Rejects stale output, substitution and inaccurate choices. The app still uses the deterministic specialist. |
 | Playback | [Signal and interruption](tests/test_playout.py) | A matching signal indicates activity at the browser analyser. No sample-accurate receipt or proof of consent. |
-| Usage | [Local events](tests/test_metrics.py) | Participant join to departure, pause or close. Rejoin starts a new interval. The local queue contains only random IDs and timings. Crash gaps are unknown. An accepted event is still pending reconciliation. No export or inferred billing. |
+| Usage | [Local events](tests/test_metrics.py) | Participant join to departure, pause or close. Rejoin starts a new interval. The local queue contains only random IDs and timings. Crash gaps are unknown. An accepted event is still pending reconciliation. Export defaults off. No inferred billing. |
 | Synthetic actions | [Separate journal and authoritative fixture](tests/test_action.py) | A missing or mismatched receipt remains unresolved. Only the offline text dialogue can confirm a simulated change. |
 
 ## Boundaries and recovery
@@ -504,6 +504,50 @@ Configure only the web process with SPREEAIR_ADVISERS as a comma-separated subse
 in app/adviser.py. Luna High continues over /reasoning/omnigent.sock on the existing
 subscription with reasoning enforced by Omnigent. Keep that server selection during
 the migration. The eight OpenRouter IDs have no local relay or socket fallback.
+
+### Private telemetry (VEGA-1027, disabled by default)
+
+The application uses the existing HTTPX client and two fixed, proposed mTLS
+routes at `https://agentgateway.vega.internal:18492`. Keep both flags and both
+mounts absent until the respective owners enroll the workload. Neither route
+uses the model client's leaf. No operator credentials belong in the app.
+
+| Application boundary | Opt-in after enrollment | Dedicated read-only directory | POST path |
+|---|---|---|---|
+| Web adviser timing | `SPREEAIR_TRACE_ENABLED=1` | `/run/spreeair/trace` | `/langfuse/spreeair-pilot/api/public/otel/v1/traces` |
+| Server-owned LiveKit intervals | `SPREEAIR_DURATION_ENABLED=1` | `/run/spreeair/duration` | `/openmeter/internal/spreeair-pilot/events` |
+
+Each directory would contain its own `ca.crt`, `tls.crt` and `tls.key`. A fresh
+client loads the role for each operation. Limits are one in flight per role,
+128 queued or active requests per role and a three-second I/O deadline.
+No redirects, proxy, replay or retries. Denial or missing files stop the
+affected role. Reconcile ambiguous results before resuming.
+
+* VEGA-623 samples one in ten native adviser attempts on average. Only clocks,
+  fresh random IDs and fixed fields enter the OTLP JSON. The root covers the
+  adviser request and the child covers its transport. The server keeps up to
+  256 recent private attempts and 256 receipts per role in memory. Exit or
+  eviction loses these diagnostics. No request context goes to the exporter.
+* VEGA-704 uses only the Gateway-generated response UUID for private correlation
+  to Bifrost `logs.id`. Missing or ambiguous usage stays unknown. The app
+  never writes Bifrost events. Only the service owners can verify the route,
+  virtual key, model, authoritative usage, settlement and deduplication.
+* VEGA-624 splits completed monotonic intervals at 300,000 ms and journals
+  exact CloudEvent bytes before dispatch. HTTP 204 leaves commitment pending.
+  The protected demo's disposable page state cannot supply durable usage.
+  Duration export therefore applies only to the existing persistent rehearsal
+  runtime, whose isolated launcher has no route to shared services. Browser
+  preview calls and adviser latency never produce duration events. At 4,096
+  local records, further measurements are marked unknown until reconciliation.
+
+Verify offline with `python -m pytest -q tests/test_telemetry.py tests/test_metrics.py`.
+Before a live test, verify source identity, CA, expiry, retention, rates,
+gateway schema enforcement, withdrawal and independent project or meter readback.
+Keep prior staging routes retired. To withdraw, close the affected route,
+stop its sender, reconcile original IDs with the operator and preserve the
+outbox and all liabilities. Remove its flag and mount. For source rollback
+use the unchanged disabled pair at `7e1ab987ea09c40d796ed44cf70581a3ffab4c42`
+with its original bindings. No new rollout is implied.
 
 ### Private AgentGateway client (VEGA-705, disabled by default)
 

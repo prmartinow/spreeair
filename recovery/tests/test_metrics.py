@@ -1,7 +1,10 @@
 import asyncio
 import json
+
 import pytest
-from adapters.metrics import Outbox, Intervals, pair
+
+from adapters.metrics import Intervals, Outbox, duration
+from app.telemetry import DURATION, Sender
 
 T = 1798000000000000000
 
@@ -20,30 +23,27 @@ def test_local_intervals(tmp_path):
     x.leave()
     now = 20000
     x.leave()
-    assert x.snapshot() == dict(measured_ms=1500, export="local", committed_ms=None)
+    assert x.snapshot() == {
+        "measured_ms": 1500,
+        "export": "local",
+        "committed_ms": None,
+    }
     rows = box.db.execute("select id,kind,body from outgoing").fetchall()
-    assert len(rows) == len(set(r[0] for r in rows)) == 4
-    for (ident, kind, body), ms in zip(rows, [1250, 1250, 250, 250], strict=True):
+    assert len(rows) == len({r[0] for r in rows}) == 2
+    for (ident, kind, body), ms in zip(rows, [1250, 250], strict=True):
         assert b"first" not in body and b"replacement" not in body and b" " not in body
-        if kind == "usage":
-            event = json.loads(body)
-            assert list(event) == [
-                "specversion",
-                "source",
-                "subject",
-                "id",
-                "type",
-                "time",
-                "data",
-            ]
-            assert event["id"] == ident and event["data"] == {"duration_ms": ms}
-        else:
-            span = json.loads(body)["resourceSpans"][0]["scopeSpans"][0]["spans"][0]
-            assert span["traceId"] == ident and len(span["spanId"]) == 16
-            assert (
-                int(span["endTimeUnixNano"]) - int(span["startTimeUnixNano"])
-                == ms * 1000000
-            )
+        assert kind == "usage"
+        event = json.loads(body)
+        assert list(event) == [
+            "specversion",
+            "source",
+            "subject",
+            "id",
+            "type",
+            "time",
+            "data",
+        ]
+        assert event["id"] == ident and event["data"] == {"duration_ms": ms}
     box.db.close()
     x.join("last")
     now += 1
@@ -51,33 +51,48 @@ def test_local_intervals(tmp_path):
     assert x.snapshot()["export"] == "unknown"
 
 
-def test_ambiguous_never_replayed(tmp_path):
+def test_ambiguous_never_replayed(tmp_path, monkeypatch):
     path = tmp_path / "events"
-    box = Outbox(path)
-    box.record(T, 1)
     sent = []
+    monkeypatch.setenv("SPREEAIR_DURATION_ENABLED", "1")
 
     async def lost(body):
         sent.append(body)
         raise TimeoutError
 
-    with pytest.raises(TimeoutError):
-        asyncio.run(box.deliver("usage", lost))
-    box.db.close()
-    box = Outbox(path)
-    assert asyncio.run(box.deliver("usage", lost)) is None
-    assert box.db.execute(
-        "select body,state from outgoing where kind='usage'"
-    ).fetchone() == (sent[0], "unknown")
+    async def verify():
+        box = Outbox(path)
+        box.sender = Sender(DURATION)
+        monkeypatch.setattr(box.sender, "_post", lost)
+        box.record(T, 1)
+        await asyncio.gather(*box.sender.tasks)
+        ident, body, state = box.db.execute(
+            "select id,body,state from outgoing"
+        ).fetchone()
+        assert (body, state) == (sent[0], "unknown")
+        box.db.close()
+        box = Outbox(path)
+        box.sender = Sender(DURATION)
+        monkeypatch.setattr(box.sender, "_post", lost)
+        box.sender.submit_duration(ident, body, box)
+        await asyncio.gather(*box.sender.tasks)
+        assert sent == [body]
+        box.db.close()
 
-    async def accepted(body):
-        return 204
+    asyncio.run(verify())
 
-    box.record(T, 2)
-    ident = asyncio.run(box.deliver("usage", accepted))
-    assert box.db.execute(
-        "select state from outgoing where id=?", (ident,)
-    ).fetchone() == ("accepted",)
+
+def test_duration_contract(tmp_path):
     for bad in (0, -1, 300001, True, 1.1):
         with pytest.raises(ValueError):
-            pair("lab.internal", T, bad)
+            duration(T, bad)
+    box = Outbox(tmp_path / "events")
+    box.record(T, 600999)
+    events = [json.loads(row[0]) for row in box.db.execute("select body from outgoing")]
+    assert len({e["id"] for e in events}) == 3
+    assert [e["data"]["duration_ms"] for e in events] == [300000, 300000, 999]
+    assert [e["time"] for e in events] == [
+        "2026-12-23T04:31:40Z",
+        "2026-12-23T04:36:40Z",
+        "2026-12-23T04:36:40Z",
+    ]

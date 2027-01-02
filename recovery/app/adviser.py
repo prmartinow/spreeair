@@ -4,12 +4,12 @@ import asyncio
 import json
 import os
 import re
-import ssl
 import time
 from pathlib import Path
 
 import httpx
 
+from app.telemetry import CURRENT, tls_context
 from domains.spreeair.assistance import valid_goals
 from domains.spreeair.service import phrase
 
@@ -104,10 +104,7 @@ def gateway_origin():
 def gateway_context():
     # Use only the dedicated trust bundle. Reload on each request for rotation
     # and withdrawal. Never prompt for a key password in the web process.
-    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-    ctx.load_verify_locations(cafile=str(GATEWAY_TLS / "ca.crt"))
-    ctx.load_cert_chain(GATEWAY_TLS / "tls.crt", GATEWAY_TLS / "tls.key", password=b"")
-    return ctx
+    return tls_context(GATEWAY_TLS)
 
 
 def available():
@@ -244,6 +241,14 @@ def gateway_transport(model, facts):
 
 
 async def choose(model, facts):
+    diagnostics = CURRENT.get()
+    if model in MODELS[:-1] and diagnostics is not None:
+        with diagnostics.measure() as attempt:
+            return await _choose(model, facts, attempt)
+    return await _choose(model, facts, None)
+
+
+async def _choose(model, facts, attempt):
     limit = completion_limit(model, facts)
     if not limit:
         raise ValueError("No external comparison required")
@@ -264,6 +269,8 @@ async def choose(model, facts):
         "stream": False,
         "max_tokens": limit,
     }
+    if attempt:
+        attempt.sent = time.monotonic_ns()
     async with (
         asyncio.timeout(15),
         httpx.AsyncClient(
@@ -279,6 +286,8 @@ async def choose(model, facts):
             headers={"Accept-Encoding": "identity"},
         ) as response,
     ):
+        if attempt:
+            attempt.response(response)
         response.raise_for_status()
         if response.status_code != 200:
             raise ValueError("Expected complete response")
@@ -289,10 +298,21 @@ async def choose(model, facts):
             if len(raw) + len(chunk) > 16384:
                 raise ValueError()
             raw.extend(chunk)
+    if attempt:
+        attempt.received = time.monotonic_ns()
     if model != LUNA and configured() != model:
         raise ValueError("Gateway withdrawn")
-    result = json.loads(raw)
+    result = json.loads(raw, object_pairs_hook=attempt.fields if attempt else None)
+    if attempt and isinstance(result, dict) and result.get("model") == model:
+        attempt.observe(result.get("usage"))
     (item,) = result["choices"]
+    if (
+        attempt
+        and not attempt.ambiguous
+        and isinstance(item, dict)
+        and item.get("finish_reason") in ("stop", "length", "content_filter")
+    ):
+        attempt.finish = item["finish_reason"]
     msg = item["message"]
     answer = msg["content"] if "matches" in facts else msg["content"].strip()
     if (
